@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Eye, ScanLine, AlertTriangle } from 'lucide-react'
+import { Eye } from 'lucide-react'
 import { formatMoney } from '../data/seedData'
 import { FieldKey, InvoiceRecord } from '../types/ledger'
 
@@ -14,328 +14,387 @@ export function InvoiceDocument({
   activeField,
   onSelectField,
 }: InvoiceDocumentProps) {
-  const [revealSmudge, setRevealSmudge] = useState(false)
+  const [inspectZoom, setInspectZoom] = useState(false)
 
-  const boxClass = (field: FieldKey, opts?: { uncertain?: boolean; conflict?: boolean }) => {
-    const isActive = activeField === field
-    if (opts?.conflict) {
-      return isActive
-        ? 'ring-2 ring-[#B91C1C] bg-[#FEF2F2]/80 rounded-[3px] relative'
-        : 'ring-1 ring-[#FECACA] bg-[#FEF2F2]/40 hover:ring-[#B91C1C] rounded-[3px] relative'
+  const boxCls = (
+    field: FieldKey,
+    tone: 'default' | 'warn' | 'fail' = 'default',
+  ) => {
+    const active = activeField === field
+    if (tone === 'fail') {
+      return active
+        ? 'ring-2 ring-[#B91C1C] bg-[#FEF2F2] rounded-[2px] relative'
+        : 'ring-1 ring-[#FECACA] bg-[#FEF2F2]/50 hover:ring-[#B91C1C] rounded-[2px] relative'
     }
-    if (opts?.uncertain) {
-      return isActive
-        ? 'ring-2 ring-[#B45309] bg-[#FFFBEB]/85 rounded-[3px] relative'
-        : 'ring-1 ring-dashed ring-[#D97706] bg-[#FFFBEB]/65 hover:ring-[#B45309] rounded-[3px] relative'
+    if (tone === 'warn') {
+      return active
+        ? 'ring-2 ring-[#B45309] bg-[#FFFBEB] rounded-[2px] relative'
+        : 'ring-1 ring-dashed ring-[#D97706] bg-[#FFFBEB]/60 hover:ring-[#B45309] rounded-[2px] relative'
     }
-    return isActive
-      ? 'ring-2 ring-[#111827] bg-[#F3F4F6]/80 rounded-[3px] relative'
-      : 'ring-1 ring-transparent hover:ring-[#9CA3AF] hover:bg-[#F8F9FA]/70 rounded-[3px] relative'
+    return active
+      ? 'ring-2 ring-[#111827] bg-[#F3F4F6] rounded-[2px] relative'
+      : 'ring-1 ring-transparent hover:ring-[#9CA3AF] hover:bg-[#F7F8F9] rounded-[2px] relative'
   }
 
-  const Callout = ({ field, label, tone = 'dark' }: { field: FieldKey; label: string; tone?: 'dark' | 'amber' | 'red' }) => {
-    if (activeField !== field) return null
+  const Tag = ({
+    field,
+    tone = 'default',
+  }: {
+    field: FieldKey
+    tone?: 'default' | 'warn' | 'fail'
+  }) => {
+    if (activeField !== field || !invoice.fields[field]) return null
+    const f = invoice.fields[field]!
     const bg =
-      tone === 'red' ? 'bg-[#B91C1C]' : tone === 'amber' ? 'bg-[#B45309]' : 'bg-[#111827]'
+      tone === 'fail'
+        ? 'bg-[#B91C1C]'
+        : tone === 'warn'
+          ? 'bg-[#B45309]'
+          : 'bg-[#111827]'
     return (
       <span
-        className={`absolute -top-5 right-0 z-20 whitespace-nowrap ${bg} text-white text-[9px] font-medium px-1.5 py-0.5 rounded-[3px] shadow-sm pointer-events-none`}
+        className={`num absolute -top-5 right-0 z-20 whitespace-nowrap ${bg} text-white text-[9px] font-medium px-1.5 py-0.5 rounded-[2px] pointer-events-none`}
       >
-        {label}
+        {f.regionTag}
       </span>
     )
   }
 
-  const isTaxSmudged = invoice.scenario === 'low_confidence_scan' && invoice.fields.tax.uncertain
-  const isTotalConflict = invoice.scenario === 'source_conflict'
+  const isLocalTaxError =
+    invoice.scenario === 'low_confidence_tax_error' && !invoice.taxErrorResolved
+  const isQtySmudged =
+    invoice.scenario === 'low_confidence_tax_error' &&
+    Boolean(invoice.fields.line3Qty?.uncertain)
   const isMissingPo = invoice.scenario === 'missing_po' && !invoice.poNumber
+  const isConflict = invoice.status === 'conflict'
 
   return (
-    <div className="flex-1 min-w-[360px] bg-[#F1F3F5] border-r border-[#E4E7EC] flex flex-col overflow-hidden">
-      {/* Document Toolbar */}
-      <div className="px-4 py-2 bg-white border-b border-[#E4E7EC] flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-[12px] text-[#4B5563] min-w-0">
-          <ScanLine className="w-3.5 h-3.5 text-[#111827] shrink-0" />
+    <div className="flex-1 min-w-0 bg-[#F1F2F4] border-r border-[#E5E7EB] flex flex-col overflow-hidden">
+      {/* Slim doc toolbar */}
+      <div className="px-4 py-1.5 bg-white border-b border-[#E5E7EB] flex items-center justify-between gap-2 text-[11px]">
+        <div className="flex items-center gap-2 min-w-0">
           <span className="num font-medium text-[#111827] truncate">
             {invoice.invoiceNumber}.pdf
           </span>
-          <span className="text-[#9CA3AF]">·</span>
-          <span className="truncate text-[11px]">
-            {invoice.scanRefNote ?? 'Digital PDF · Page 1 of 1'}
-          </span>
+          <span className="text-[#D1D5DB]">|</span>
+          <span className="text-[#6B7280] truncate">{invoice.scanRefNote}</span>
         </div>
-
-        {invoice.scenario === 'low_confidence_scan' && (
+        {invoice.scenario === 'low_confidence_tax_error' && (
           <button
             type="button"
-            onClick={() => setRevealSmudge((v) => !v)}
-            className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded-[4px] border border-[#FDE68A] bg-[#FFFBEB] text-[#B45309] hover:bg-[#FEF3C7] transition-colors cursor-pointer shrink-0"
+            onClick={() => setInspectZoom((v) => !v)}
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[3px] border border-[#FDE68A] bg-[#FFFBEB] text-[#B45309] font-medium text-[10px] cursor-pointer shrink-0"
           >
             <Eye className="w-3 h-3" />
-            <span>{revealSmudge ? 'Hide magnifier' : 'Inspect scan zoom'}</span>
+            <span>{inspectZoom ? 'Hide crease view' : 'Inspect scan crease'}</span>
           </button>
         )}
       </div>
 
-      {/* Scrollable paper canvas */}
-      <div className="flex-1 overflow-y-auto p-5 lg:p-7 flex justify-center">
-        <div
-          className="invoice-paper w-full max-w-[600px] border border-[#D1D5DB] rounded-[3px] p-7 sm:p-8 text-[#111827] relative self-start"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) onSelectField(null)
-          }}
-        >
-          {/* Subtle receipt watermark stamp when processed */}
+      {/* Rendered ledger sheet */}
+      <div className="flex-1 overflow-y-auto p-4 xl:p-6 flex justify-center">
+        <div className="invoice-sheet w-full max-w-[590px] border border-[#D1D5DB] rounded-[2px] p-5 xl:p-7 text-[#111827] self-start relative">
           {invoice.status === 'approved' && (
-            <div className="absolute top-6 right-28 border-2 border-[#15803D] text-[#15803D] text-[10px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-[3px] -rotate-6 opacity-80 pointer-events-none">
-              Approved
+            <div className="num absolute top-5 right-32 border border-[#15803D] bg-[#F0FDF4] text-[#15803D] text-[10px] font-semibold uppercase tracking-widest px-2 py-0.5 rounded-[2px] -rotate-3 pointer-events-none">
+              Wire Queued
             </div>
           )}
           {invoice.status === 'held' && (
-            <div className="absolute top-6 right-28 border-2 border-[#B45309] text-[#B45309] text-[10px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-[3px] -rotate-6 opacity-80 pointer-events-none">
-              On Hold
+            <div className="num absolute top-5 right-32 border border-[#B45309] bg-[#FFFBEB] text-[#B45309] text-[10px] font-semibold uppercase tracking-widest px-2 py-0.5 rounded-[2px] -rotate-3 pointer-events-none">
+              Held
             </div>
           )}
           {invoice.status === 'rejected' && (
-            <div className="absolute top-6 right-28 border-2 border-[#B91C1C] text-[#B91C1C] text-[10px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-[3px] -rotate-6 opacity-80 pointer-events-none">
+            <div className="num absolute top-5 right-32 border border-[#B91C1C] bg-[#FEF2F2] text-[#B91C1C] text-[10px] font-semibold uppercase tracking-widest px-2 py-0.5 rounded-[2px] -rotate-3 pointer-events-none">
               Rejected
             </div>
           )}
 
-          {/* Header row */}
-          <div className="flex items-start justify-between gap-6 pb-5 border-b border-[#E4E7EC]">
+          {/* Header */}
+          <div className="flex items-start justify-between gap-4 pb-4 border-b border-[#E5E7EB]">
             <div
               onMouseEnter={() => onSelectField('vendor')}
               onMouseLeave={() => onSelectField(null)}
               onClick={() => onSelectField('vendor')}
-              className={`p-1.5 -m-1.5 cursor-pointer transition-all ${boxClass('vendor')}`}
+              className={`p-1 -m-1 cursor-pointer ${boxCls('vendor')}`}
             >
-              <Callout field="vendor" label={invoice.fields.vendor.citation} />
-              <div className="text-[16px] font-bold tracking-tight text-[#111827]">
+              <Tag field="vendor" />
+              <div className="text-[15px] font-semibold tracking-tight text-[#111827]">
                 {invoice.vendorName}
               </div>
-              <div className="text-[11px] text-[#4B5563] mt-1 leading-relaxed max-w-[260px]">
+              <div className="text-[11px] text-[#6B7280] mt-0.5 max-w-[260px] leading-snug">
                 {invoice.vendorAddress}
               </div>
-              <div className="num text-[10px] text-[#6B7280] mt-1">
-                {invoice.vendorEmail} · {invoice.vendorTaxId}
+              <div className="num text-[10px] text-[#6B7280] mt-0.5">
+                {invoice.vendorTaxId} · {invoice.vendorEmail}
               </div>
             </div>
 
             <div className="text-right shrink-0">
-              <div className="text-[18px] font-semibold tracking-tight text-[#111827] uppercase">
-                Invoice
+              <div className="text-[11px] font-semibold uppercase tracking-widest text-[#6B7280]">
+                Vendor Invoice
               </div>
-              <div className="mt-2 space-y-1 text-[11px]">
-                <div
-                  onMouseEnter={() => onSelectField('invoiceNumber')}
-                  onMouseLeave={() => onSelectField(null)}
-                  onClick={() => onSelectField('invoiceNumber')}
-                  className={`inline-flex items-center gap-2 px-1.5 py-0.5 cursor-pointer transition-all ${boxClass('invoiceNumber')}`}
-                >
-                  <Callout field="invoiceNumber" label={invoice.fields.invoiceNumber.citation} />
-                  <span className="text-[#6B7280]">No.</span>
-                  <span className="num font-semibold text-[#111827]">{invoice.invoiceNumber}</span>
-                </div>
-                <div className="text-[#4B5563] px-1.5">
-                  Date: <span className="num text-[#111827]">{invoice.invoiceDate}</span>
-                </div>
+              <div
+                onMouseEnter={() => onSelectField('invoiceNumber')}
+                onMouseLeave={() => onSelectField(null)}
+                onClick={() => onSelectField('invoiceNumber')}
+                className={`mt-1 inline-block px-1.5 py-0.5 cursor-pointer ${boxCls('invoiceNumber')}`}
+              >
+                <Tag field="invoiceNumber" />
+                <span className="num text-[13px] font-semibold text-[#111827]">
+                  {invoice.invoiceNumber}
+                </span>
+              </div>
+              <div className="num text-[10px] text-[#6B7280] mt-0.5 px-1.5">
+                Issued {invoice.invoiceDate}
               </div>
             </div>
           </div>
 
-          {/* Bill To + Reference boxes */}
-          <div className="grid grid-cols-2 gap-4 py-4 border-b border-[#E4E7EC] text-[11px]">
+          {/* Bill-to & Meta */}
+          <div className="grid grid-cols-2 gap-4 py-3.5 border-b border-[#E5E7EB] text-[11px]">
             <div>
               <div className="text-[9px] font-semibold uppercase tracking-wider text-[#6B7280]">
                 Bill To
               </div>
-              <div className="text-[#111827] font-medium mt-1">{invoice.billTo}</div>
-              <div className="text-[#4B5563] mt-0.5">Harborview Receiving Dock, Unit 12</div>
+              <div className="text-[#111827] font-medium mt-0.5">{invoice.billTo}</div>
+              <div className="num text-[10px] text-[#6B7280] mt-0.5">
+                Bank: {invoice.vendorBankRef}
+              </div>
             </div>
 
-            <div className="space-y-1.5 text-right">
+            <div className="text-right space-y-1">
               <div
                 onMouseEnter={() => onSelectField('poNumber')}
                 onMouseLeave={() => onSelectField(null)}
                 onClick={() => onSelectField('poNumber')}
-                className={`inline-flex items-center justify-end gap-2 px-1.5 py-0.5 cursor-pointer transition-all ${boxClass('poNumber', {
-                  uncertain: isMissingPo,
-                })}`}
+                className={`inline-flex items-center gap-2 px-1.5 py-0.5 cursor-pointer ${boxCls(
+                  'poNumber',
+                  isMissingPo ? 'warn' : 'default',
+                )}`}
               >
-                <Callout
-                  field="poNumber"
-                  label={invoice.fields.poNumber.citation}
-                  tone={isMissingPo ? 'amber' : 'dark'}
-                />
-                <span className="text-[#6B7280]">PO Ref:</span>
-                <span className={`num font-semibold ${isMissingPo ? 'text-[#B45309] italic' : 'text-[#111827]'}`}>
-                  {invoice.poNumber ?? '— None —'}
+                <Tag field="poNumber" tone={isMissingPo ? 'warn' : 'default'} />
+                <span className="text-[#6B7280] text-[10px]">PO</span>
+                <span
+                  className={`num font-semibold ${isMissingPo ? 'text-[#B45309] italic' : 'text-[#111827]'}`}
+                >
+                  {invoice.poNumber ?? 'NONE'}
                 </span>
               </div>
-              <br />
-              <div
-                onMouseEnter={() => onSelectField('dueDate')}
-                onMouseLeave={() => onSelectField(null)}
-                onClick={() => onSelectField('dueDate')}
-                className={`inline-flex items-center justify-end gap-2 px-1.5 py-0.5 cursor-pointer transition-all ${boxClass('dueDate')}`}
-              >
-                <Callout field="dueDate" label={invoice.fields.dueDate.citation} />
-                <span className="text-[#6B7280]">Due Date:</span>
-                <span className="num font-semibold text-[#111827]">{invoice.dueDate}</span>
-              </div>
+              {invoice.fields.dueDate && (
+                <div>
+                  <div
+                    onMouseEnter={() => onSelectField('dueDate')}
+                    onMouseLeave={() => onSelectField(null)}
+                    onClick={() => onSelectField('dueDate')}
+                    className={`inline-flex items-center gap-2 px-1.5 py-0.5 cursor-pointer ${boxCls('dueDate')}`}
+                  >
+                    <Tag field="dueDate" />
+                    <span className="text-[#6B7280] text-[10px]">Due</span>
+                    <span className="num text-[#111827]">{invoice.dueDate}</span>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
-          {/* Line Items Table */}
-          <div className="py-4">
+          {/* Line items */}
+          <div className="py-3.5">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-[#111827] text-[10px] uppercase tracking-wider text-[#4B5563]">
-                  <th className="py-1.5 font-semibold">Description</th>
-                  <th className="py-1.5 font-semibold text-right w-16">Qty</th>
-                  <th className="py-1.5 font-semibold text-right w-20">Rate</th>
-                  <th className="py-1.5 font-semibold text-right w-24">Amount</th>
+                <tr className="border-b border-[#111827] text-[9px] font-semibold uppercase tracking-wider text-[#6B7280]">
+                  <th className="py-1.5 pr-2">Item / Description</th>
+                  <th className="py-1.5 px-2 text-right w-20">Qty</th>
+                  <th className="py-1.5 px-2 text-right w-20">Rate</th>
+                  <th className="py-1.5 pl-2 text-right w-24">Amount</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#E4E7EC] text-[12px]">
-                {invoice.lineItems.map((item, idx) => (
-                  <tr
-                    key={item.description}
-                    className={
-                      isTotalConflict && idx === 0
-                        ? 'bg-[#FEF2F2]/60'
-                        : ''
-                    }
-                  >
-                    <td className="py-2.5 pr-3 text-[#111827]">
-                      {item.description}
-                      {isTotalConflict && idx === 0 && (
-                        <div className="text-[10px] text-[#B91C1C] font-medium mt-0.5">
-                          PO #4910 authorized 45 cartons @ $40.00/ea
+              <tbody className="divide-y divide-[#E5E7EB] text-[11px]">
+                {invoice.lineItems.map((li) => {
+                  const rowHighlight =
+                    li.duplicateRef || li.unindexed ? 'bg-[#FEF2F2]/50' : ''
+                  const smudgedCell = li.smudged && isQtySmudged
+                  return (
+                    <tr key={li.id} className={rowHighlight}>
+                      <td className="py-2.5 pr-2">
+                        <div className="flex items-baseline gap-1.5">
+                          <span className="num text-[9px] text-[#6B7280]">{li.code}</span>
+                          <span className="text-[#111827] font-medium">{li.description}</span>
                         </div>
-                      )}
-                    </td>
-                    <td className="py-2.5 text-right num text-[#4B5563]">
-                      {item.qty}
-                    </td>
-                    <td className="py-2.5 text-right num text-[#4B5563]">
-                      {formatMoney(item.unitPrice)}
-                    </td>
-                    <td className="py-2.5 text-right num font-medium text-[#111827]">
-                      {formatMoney(item.amount)}
-                    </td>
-                  </tr>
-                ))}
+                        {li.duplicateRef && (
+                          <div className="num text-[10px] text-[#B91C1C] mt-0.5">
+                            DUP_HASH: {li.duplicateRef}
+                          </div>
+                        )}
+                        {li.poVarianceNote && (
+                          <div className="num text-[10px] text-[#B45309] mt-0.5">
+                            {li.poVarianceNote}
+                          </div>
+                        )}
+                        {li.unindexed && (
+                          <div className="num text-[10px] text-[#B45309] mt-0.5">
+                            UNINDEXED: No matching line on PO-4910
+                          </div>
+                        )}
+                      </td>
+
+                      <td className="py-2.5 px-2 text-right align-top">
+                        {li.smudged ? (
+                          <div
+                            onMouseEnter={() => onSelectField('line3Qty')}
+                            onMouseLeave={() => onSelectField(null)}
+                            onClick={() => onSelectField('line3Qty')}
+                            className={`inline-block px-1 py-0.5 cursor-pointer ${boxCls(
+                              'line3Qty',
+                              smudgedCell ? 'warn' : 'default',
+                            )}`}
+                          >
+                            <Tag field="line3Qty" tone={smudgedCell ? 'warn' : 'default'} />
+                            {smudgedCell ? (
+                              <span
+                                className={
+                                  inspectZoom
+                                    ? 'num text-[11px] font-semibold text-[#B45309]'
+                                    : 'ocr-smudge num text-[11px]'
+                                }
+                              >
+                                {inspectZoom ? '?? boxes' : '██ boxes'}
+                              </span>
+                            ) : (
+                              <span className="num text-[#111827] font-semibold">
+                                {li.qty}
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="num text-[#374151]">{li.qtyDisplay}</span>
+                        )}
+                      </td>
+
+                      <td className="py-2.5 px-2 text-right align-top num text-[#374151]">
+                        {formatMoney(li.unitPrice)}
+                      </td>
+
+                      <td className="py-2.5 pl-2 text-right align-top num font-medium text-[#111827]">
+                        {formatMoney(li.amount)}
+                      </td>
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
           </div>
 
-          {/* Totals box */}
-          <div className="pt-2 border-t border-[#E4E7EC] flex justify-end">
-            <div className="w-72 space-y-1.5 text-[12px]">
-              {/* Subtotal */}
+          {/* Totals block */}
+          <div className="pt-2 border-t border-[#E5E7EB] flex justify-end">
+            <div className="w-72 space-y-1 text-[11px]">
               <div
                 onMouseEnter={() => onSelectField('subtotal')}
                 onMouseLeave={() => onSelectField(null)}
                 onClick={() => onSelectField('subtotal')}
-                className={`flex items-center justify-between px-2 py-1 cursor-pointer transition-all ${boxClass('subtotal')}`}
+                className={`flex items-center justify-between px-2 py-1 cursor-pointer ${boxCls('subtotal')}`}
               >
-                <Callout field="subtotal" label={invoice.fields.subtotal.citation} />
-                <span className="text-[#4B5563]">Subtotal</span>
+                <Tag field="subtotal" />
+                <span className="text-[#6B7280]">Subtotal</span>
                 <span className="num text-[#111827]">{formatMoney(invoice.subtotal)}</span>
               </div>
 
-              {/* Tax row (with optional thermal smudge effect!) */}
-              <div
-                onMouseEnter={() => onSelectField('tax')}
-                onMouseLeave={() => onSelectField(null)}
-                onClick={() => onSelectField('tax')}
-                className={`flex items-center justify-between px-2 py-1.5 cursor-pointer transition-all ${boxClass('tax', {
-                  uncertain: isTaxSmudged,
-                })}`}
-              >
-                <Callout
-                  field="tax"
-                  label={invoice.fields.tax.citation}
-                  tone={isTaxSmudged ? 'amber' : 'dark'}
-                />
-                <span className="text-[#4B5563] text-[11px]">{invoice.taxRateLabel}</span>
-                <span className="relative flex items-center gap-1.5">
-                  <span
-                    className={`num ${
-                      isTaxSmudged && !revealSmudge
-                        ? 'smudge-region text-[#111827] font-medium'
-                        : 'text-[#111827] font-medium'
-                    }`}
-                  >
-                    {invoice.scenario === 'low_confidence_scan'
-                      ? '$63.60'
-                      : formatMoney(invoice.taxAmount)}
-                  </span>
-                </span>
-              </div>
+              {invoice.stateTaxLabel && invoice.stateTaxAmount !== undefined && (
+                <div
+                  onMouseEnter={() => onSelectField('stateTax')}
+                  onMouseLeave={() => onSelectField(null)}
+                  onClick={() => onSelectField('stateTax')}
+                  className={`flex items-center justify-between px-2 py-1 cursor-pointer ${boxCls('stateTax')}`}
+                >
+                  <Tag field="stateTax" />
+                  <span className="text-[#6B7280]">{invoice.stateTaxLabel}</span>
+                  <span className="num text-[#111827]">{formatMoney(invoice.stateTaxAmount)}</span>
+                </div>
+              )}
 
-              {isTaxSmudged && (
-                <div className="flex items-start gap-1.5 px-2 py-1.5 rounded-[4px] bg-[#FFFBEB] border border-[#FDE68A] text-[10px] text-[#92400E] leading-snug">
-                  <AlertTriangle className="w-3 h-3 shrink-0 mt-0.5 text-[#B45309]" />
-                  <span>
-                    {revealSmudge
-                      ? 'Zoomed crease view: thermal ink appears to read $63.60. Confirm on the right panel.'
-                      : 'Crease/smudge detected in scan region. Enter value manually on the right.'}
+              {invoice.localTaxLabel && invoice.localTaxAmount !== undefined && (
+                <div
+                  onMouseEnter={() => onSelectField('localTax')}
+                  onMouseLeave={() => onSelectField(null)}
+                  onClick={() => onSelectField('localTax')}
+                  className={`flex items-center justify-between px-2 py-1 cursor-pointer ${boxCls(
+                    'localTax',
+                    isLocalTaxError ? 'fail' : 'default',
+                  )}`}
+                >
+                  <Tag field="localTax" tone={isLocalTaxError ? 'fail' : 'default'} />
+                  <span className={isLocalTaxError ? 'text-[#B91C1C] font-medium' : 'text-[#6B7280]'}>
+                    {isLocalTaxError
+                      ? 'Local Tax (9% — $180 billed)'
+                      : 'Local Tax (9.0%)'}
+                  </span>
+                  <span
+                    className={`num font-medium ${isLocalTaxError ? 'text-[#B91C1C]' : 'text-[#111827]'}`}
+                  >
+                    {formatMoney(invoice.localTaxAmount)}
                   </span>
                 </div>
               )}
 
-              {/* Total row */}
+              {invoice.singleTaxLabel && invoice.singleTaxAmount !== undefined && (
+                <div
+                  onMouseEnter={() => onSelectField('localTax')}
+                  onMouseLeave={() => onSelectField(null)}
+                  onClick={() => onSelectField('localTax')}
+                  className={`flex items-center justify-between px-2 py-1 cursor-pointer ${boxCls('localTax')}`}
+                >
+                  <Tag field="localTax" />
+                  <span className="text-[#6B7280]">{invoice.singleTaxLabel}</span>
+                  <span className="num text-[#111827]">{formatMoney(invoice.singleTaxAmount)}</span>
+                </div>
+              )}
+
               <div
                 onMouseEnter={() => onSelectField('total')}
                 onMouseLeave={() => onSelectField(null)}
                 onClick={() => onSelectField('total')}
-                className={`flex items-center justify-between px-2 py-2 border-t border-[#111827] cursor-pointer transition-all ${boxClass('total', {
-                  conflict: isTotalConflict,
-                  uncertain: isTaxSmudged,
-                })}`}
+                className={`flex items-center justify-between px-2 py-2 border-t border-[#111827] cursor-pointer ${boxCls(
+                  'total',
+                  isConflict || isLocalTaxError ? 'fail' : 'default',
+                )}`}
               >
-                <Callout
+                <Tag
                   field="total"
-                  label={invoice.fields.total.citation}
-                  tone={isTotalConflict ? 'red' : isTaxSmudged ? 'amber' : 'dark'}
+                  tone={isConflict || isLocalTaxError ? 'fail' : 'default'}
                 />
-                <span className="text-[12px] font-bold uppercase tracking-wide text-[#111827]">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-[#111827]">
                   Total Due
                 </span>
                 <span
-                  className={`num text-[15px] font-bold ${
-                    isTotalConflict
-                      ? 'text-[#B91C1C]'
-                      : isTaxSmudged && !revealSmudge
-                        ? 'smudge-region text-[#111827]'
-                        : 'text-[#111827]'
+                  className={`num text-[14px] font-bold ${
+                    isConflict || isLocalTaxError ? 'text-[#B91C1C]' : 'text-[#111827]'
                   }`}
                 >
-                  {invoice.scenario === 'low_confidence_scan'
-                    ? '$858.60'
-                    : formatMoney(invoice.total)}
+                  {formatMoney(invoice.statedTotal)}
                 </span>
               </div>
+
+              {isLocalTaxError && (
+                <div className="num text-[10px] text-[#B91C1C] text-right pt-0.5 pr-1">
+                  Expected at 9%+9% tax: {formatMoney(invoice.expectedTotal)} (+$72.00 delta)
+                </div>
+              )}
             </div>
           </div>
 
-          {/* Remittance footer */}
-          <div className="mt-8 pt-4 border-t border-dashed border-[#D1D5DB] flex flex-wrap items-center justify-between gap-2 text-[10px] text-[#6B7280]">
-            <span>Remit ACH · Routing 021000021 · Acct •••• 4819</span>
-            <span className="num">Page 1 / 1 · SHA-256 verified</span>
+          <div className="mt-7 pt-3 border-t border-dashed border-[#E5E7EB] flex items-center justify-between num text-[10px] text-[#6B7280]">
+            <span>{invoice.vendorBankRef}</span>
+            <span>Page 1/1</span>
           </div>
         </div>
       </div>
 
-      {/* Bottom caption hint */}
-      <div className="px-4 py-1.5 bg-white border-t border-[#E4E7EC] text-[11px] text-[#4B5563] flex items-center justify-between">
-        <span>Hover or click any field on the document or right panel to inspect its source citation.</span>
-        {activeField && (
-          <span className="num text-[11px] font-medium text-[#111827]">
-            Source: {invoice.fields[activeField].citation}
+      {/* Bottom coordinate status bar */}
+      <div className="px-4 py-1 bg-white border-t border-[#E5E7EB] flex items-center justify-between text-[10px] text-[#6B7280]">
+        <span>Hover or click any field to inspect its bounding box region.</span>
+        {activeField && invoice.fields[activeField] && (
+          <span className="num text-[#111827] font-medium">
+            {invoice.fields[activeField]!.regionTag} · {invoice.fields[activeField]!.coords}
           </span>
         )}
       </div>

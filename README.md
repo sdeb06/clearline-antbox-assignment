@@ -3,19 +3,19 @@
 > **AntBox Product Intern Take-Home Assignment** · Target Persona: SMB Finance & Ops Managers · Constraint: 1 AI Engineer + 1 Full-Stack Engineer × 1 four-week sprint
 
 **Live Prototype:** https://app-bice-eta-k59vexwy1z.vercel.app/  
-*(Zero login required. Includes a dismissible Reviewer Flow Bar at the top to jump directly across all four required flows.)*
+*(Zero login required. Includes a slim Eval Flows bar at the top for 90-second review across all four flows, plus keyboard triage shortcuts `J`/`K`/`A`/`H`/`Esc`/`?`.)*
 
 ---
 
 ## The Problem
 
-Beta users adopt our AI workflow copilot in Week 1, then **68% churn by Week 3**. Three failures drive the cliff:
+Beta users adopt our AI workflow copilot in Week 1, then **68% churn by Week 3**. Three root causes drive the cliff:
 
-1. **One confident mistake destroys trust.** A wrong invoice total or duplicate payout burns hours of cleanup and political capital.
-2. **Nobody knows when to check.** Opaque confidence percentages tell operators nothing, so they re-audit every invoice and lose the time savings.
-3. **Day-1 setup stalls value.** Too much manual ERP configuration stands between signup and the first real completed invoice.
+1. **Trust collapses after one confident mistake** (wrong tax amount, guessed quantity, or duplicate wire).
+2. **Nobody knows when to check** — opaque `%` scores and chatty advice push operators to re-audit every line manually.
+3. **Day-1 setup stalls value** — ERP OAuth walls block the first real invoice.
 
-**LedgerCheck** narrows the product to one high-stakes loop — reviewing and approving vendor invoices — with grounded bounding-box citations, deterministic PO/tax/duplicate checks, explicit override reasons, and hard payout gates.
+**LedgerCheck** isolates AP invoice review into a 3-layer pipeline: **Probabilistic OCR** (extracts tokens + bounding boxes, abstains `< 0.85`), **Deterministic Code** (recomputes line math, tax %, PO cap variance, and `dup_hash` in `< 20ms`), and **Hard Policy Gates** (code-enforced blocks and sign-offs).
 
 ---
 
@@ -24,44 +24,36 @@ Beta users adopt our AI workflow copilot in Week 1, then **68% churn by Week 3**
 | # | Deliverable | Status | Summary |
 |---|---|---|---|
 | **01** | [01_user_research.md](./01_user_research.md) | Template ready (`[TODO]` for real interviews) | Structured interview notes, verbatim quotes, pain points, and Assumptions Invalidated table |
-| **02** | [02_competitive_teardown.md](./02_competitive_teardown.md) | Complete | 2 tools × 2 real invoice tasks with friction logs and `/assets` screenshots |
-| **03** | [03_prd_and_strategy.md](./03_prd_and_strategy.md) | Draft complete | Target segment, JTBD, 4-week sprint scope & eng split, Anti-Roadmap, 6-row AI Failure Matrix |
-| **04** | [Live Prototype](https://app-bice-eta-k59vexwy1z.vercel.app/) ([`app/`](./app/)) | Live on Vercel | Clickable React + Vite + TypeScript + Tailwind prototype covering all 4 flows + localStorage audit log |
-| **05** | [05_metrics_and_experiment.md](./05_metrics_and_experiment.md) | Draft complete | North Star, activation, retention, AI guardrails, ship-or-kill rule, staged rollout & sample-size math |
+| **02** | [02_competitive_teardown.md](./02_competitive_teardown.md) | Complete | ChatGPT vs. Notion AI tested on `APX-2026-0842` & `NSF-9914` with real `/assets` screenshots |
+| **03** | [03_prd_and_strategy.md](./03_prd_and_strategy.md) | Complete | Target segment, JTBD, 4-week sprint scope & eng split, Anti-Roadmap, exact 6-row Failure Matrix |
+| **04** | [Live Prototype](https://app-bice-eta-k59vexwy1z.vercel.app/) ([`app/`](./app/)) | Live on Vercel | High-craft editorial ledger React + Vite + TS prototype synced to Part B bills |
+| **05** | [05_metrics_and_experiment.md](./05_metrics_and_experiment.md) | Complete | Instrumented event metrics, Shadow Mode ship-or-kill gate, 3-stage rollout & exact power math |
 
 ---
 
-## Repository Structure
+## Prototype Highlights (`/app`)
 
-```text
-.
-├── README.md
-├── 01_user_research.md          # Interview & survey template (no invented data)
-├── 02_competitive_teardown.md   # Teardown template (no invented screenshots)
-├── 03_prd_and_strategy.md       # PRD, 4-week sprint scope, Anti-Roadmap, Failure Matrix
-├── 05_metrics_and_experiment.md # Metrics, ship-or-kill criteria, staged rollout math
-├── assets/                      # Place real competitor screenshots here
-│   └── .gitkeep
-└── app/                         # Clickable LedgerCheck prototype (Vercel-ready)
-    ├── index.html
-    ├── package.json
-    ├── vercel.json
-    └── src/
-```
+- **Unified with Part B Teardown:** Contains the exact 5 bills referenced in `02_competitive_teardown.md` and `03_prd_and_strategy.md`:
+  - `BRL-2026-3104` — *Brightline Print Co.* (`$640.00`, PO-4790) · 4/4 pass + region coordinate highlights
+  - `APX-2026-0842` — *Apex Packaging Supplies Pvt Ltd* (`$1,488.00` stated vs `$1,416.00` expected) · smudged Line 3 qty left **blank** + `+$72.00` Local Tax overcharge
+  - `NSF-9914` — *Northstar Freight & Logistics* (`$5,300.00`, PO-4910) · `+$1,600.00 (+43.2%)` PO variance, duplicate wire collision `NSF-9880`, unindexed `$1,400.00` rush fee
+  - `KST-2026-1190` — *Kestrel Cloud Infrastructure* (`$1,850.00`, PO-4885) · 4/4 pass, locked behind `$1,000.00` manual sign-off gate
+  - `VLT-2026-0091` — *Veltro Office Catering* (`$420.00`, No PO) · `Unmatched Context` fallback with 1-click PO dropdown or Non-PO approval
+- **Product-Engineer Touches:**
+  - Collapsible 3-layer **Pipeline Trace Drawer** (`Layout OCR · Deterministic Rules · Policy Gate`)
+  - Progressive **`>8s Slow PDF` Simulation** (`0ms` PDF render → `1.2s` headers → `8s` non-blocking manual 3-field fallback)
+  - Immutable **Audit Log with `View Event JSON` toggle** showing exact telemetry payloads persisted in `localStorage`
+  - **Keyboard-first triage:** `J`/`K` next/prev, `A` approve (shakes when blocked), `H` hold, `Esc` close, `?` shortcuts legend
 
 ---
 
-## Running the Prototype Locally
-
-Requires Node.js 18+ and npm.
+## Local Run Instructions
 
 ```bash
 cd app
 npm install
 npm run dev
 ```
-
-Open the local URL printed by Vite (typically `http://localhost:5173`).
 
 To verify the production build:
 
@@ -71,22 +63,9 @@ npm run build
 npm run preview
 ```
 
-### Deploying to Vercel
+### Vercel Deployment
 
-1. Import this repository in Vercel.
-2. Set **Root Directory** to `app`.
-3. Keep defaults: Framework Preset = **Vite**, Build Command = `npm run build`, Output Directory = `dist`.
-4. `app/vercel.json` handles SPA routing automatically. No environment variables or login configuration needed.
-
----
-
-## What's Inside the Prototype (`/app`)
-
-- **Flow 1 — Day-1 Onboarding (< 2 min to first value):** Set one editable payout guard rail (default `$1,000`), pick a realistic sample invoice (or simulate a file drop), watch a 1.5s staged extraction trace, and land straight on a grounded review workspace.
-- **Flow 2 — High-Confidence Review with Inline Evidence:** Split-screen scanned invoice + extracted fields. Clicking or hovering any field highlights its exact bounding box on the invoice document with a citation callout. One-click approval updates live trust stats.
-- **Flow 3 — Exceptions & Hard Gates:**
-  - *Low-confidence scan:* Smudged freight bill total stays blank and editable; approval is blocked until confirmed.
-  - *Source conflict:* Invoice bills `$2,450` vs PO #4910 `$2,100` (`+$350` variance) with side-by-side diff and structured actions.
-  - *High-stakes payout:* Clean invoice above the `$1,000` threshold still requires explicit human sign-off and reason.
-  - *Missing PO fallback:* Toggleable/queued case showing graceful degradation when no PO exists in records.
-- **Flow 4 — Override Loop & Immutable Audit Log:** Every edit, override (with structured reason chips), hold, rejection, or approval appends a timestamped audit entry, updates live calibration metrics, queues vendor rules, and persists across reloads in `localStorage`.
+- **Root Directory:** `app`
+- **Framework Preset:** `Vite`
+- **Build Command:** `npm run build` · **Output Directory:** `dist`
+- SPA rewrites configured in [app/vercel.json](./app/vercel.json).

@@ -1,102 +1,81 @@
-# 03 — PRD & Product Strategy: LedgerCheck
+# 03 — PRD & Product Strategy (LedgerCheck)
 
-**Author:** `[TODO: Your Name]`  
-**Date:** December 2026  
-**Sprint Constraint:** 1 AI Engineer + 1 Full-Stack Engineer × 4 weeks (1 sprint)
+## 1. Focus: Target Segment & Core Job-to-Be-Done
 
----
-
-## 1. The Diagnosis: Why Users Churn at Week 3
-
-In our current beta, 68% of accounts go quiet by Week 3. The product is not failing at OCR accuracy alone. It fails at **calibration** — users cannot tell which outputs deserve 5 seconds of trust and which deserve 5 minutes of scrutiny.
-
-Once one confident mistake slips through (a misread freight total or a duplicate invoice queued for payment), the operator reverts to checking *every* field manually. Now the copilot adds clicks instead of removing them. Pair that with a slow Day-1 setup requiring ERP credentials before parsing a single PDF, and most finance managers quit before the tool proves itself.
-
-**My core thesis:** In B2B finance ops, trust comes from *verifiability and hard boundaries*, not higher self-reported confidence scores. Ship fewer features, prove every number inline, and block bad payouts by default.
+- **Target Segment:** Finance & Operations Managers at **15–150 person SMBs** reviewing **80–400 vendor invoices/month** across email PDFs, WhatsApp scans, spreadsheets, and basic accounting software—with no dedicated AP team.
+- **Core Job-to-Be-Done:** *"When weekly vendor bills pile up, let me clear the clean ones in seconds and isolate the risky ones with line-level proof—so I finish AP runs fast without ever wiring money on an overcharge, duplicate bill, or policy violation."*
+- **Root-Cause Diagnosis of the Week-3 Trust Cliff (68% Churn):**
+  1. **Day-1 setup kills momentum:** Asking an ops manager to wire up ERP OAuth, chart-of-accounts mapping, and multi-tier approval chains before Invoice #1 completes guarantees early abandonment. *(Cross-ref: `[TODO: add P2/P3 setup quote from 01_user_research.md]`)*
+  2. **Probabilistic models shouldn't do deterministic accounting:** In our live teardown (`02_competitive_teardown.md`), ChatGPT saw `?? boxes x $18.00 = $180.00` on `APX-2026-0842`, quietly back-calculated `10 boxes`, stamped a green `✅` on the subtotal, and declared *"the line items and subtotal check out."* One quiet guess on real money destroys trust permanently.
+  3. **The checking paradox ("nobody knows when to check"):** Opaque `"92% confident"` badges and flat chat walls force reviewers to re-read every PDF manually. Once verifying the AI takes as long as doing AP by hand, teams drop the tool by Week 3. *(Cross-ref: `[TODO: add P1/P2 confidence quote from 01_user_research.md]`)*
 
 ---
 
-## 2. Target Segment & Core Job to Be Done
+## 2. System Architecture Principle (Why Trust Holds)
 
-- **Target Segment:** Finance & Operations Managers at mid-sized SMBs (15–150 employees, 80–400 vendor invoices/month). Typically a team of 1–3 handling AP alongside payroll, vendor contracts, and month-end close.
-- **Why this segment:** High enough invoice volume to feel weekly AP pain, small enough that they do *not* have a dedicated procurement team or custom NetSuite automation.
-- **Primary JTBD:** *When my weekly vendor invoice batch arrives, I want to clear clean invoices in seconds and isolate only the risky ones with clear proof, so I finish AP runs fast without ever paying a wrong amount, duplicate bill, or unapproved overcharge.*
-- **Non-goals for this segment right now:** Enterprise multi-entity consolidation, 3-way warehouse receiving automation, or consumer expense cards.
-
----
-
-## 3. Four-Week Sprint Scope (Exactly 3 Features)
-
-With 2 engineers and 20 working days, I cut everything that does not directly fix Week-1 activation or Week-3 trust.
-
-### Feature 1 — Zero-Setup Day-1 Drop-In Workspace
-*Fixes Root Cause #3: Value comes too slowly.*
-- On first visit, ask for **one** editable policy rule (default: *"Require human approval for invoices above $1,000"*).
-- Let the user drop a PDF or click one of two realistic sample invoices immediately. No ERP OAuth wall, no chart-of-accounts mapping, no 10-step wizard.
-- Show a fast staged extraction trace (`Reading PDF layout → Matching PO → Checking duplicate history → Verifying tax math`) and land directly in a parsed review screen in under 2 minutes.
-
-### Feature 2 — Grounded Verification View
-*Fixes Root Cause #2: Nobody knows when to check.*
-- Split-screen workspace: rendered invoice document on the left, structured extracted fields and pass/fail checks on the right.
-- Remove standalone opaque badges like `"94% confident"`. Replace them with concrete verification checks:
-  - PO match (`PO #4821 matched — $640.00`)
-  - Duplicate check (`No prior invoice with same vendor + invoice #`)
-  - Math check (`Subtotal + tax = total`)
-- Every extracted field links to a bounding box on the invoice scan. Hovering or clicking a field highlights the exact line on the left with a short citation label (`Line 3, Unit total`).
-
-### Feature 3 — Exception-First Override Flow, Hard Payout Gates & Audit Log
-*Fixes Root Cause #1: Trust collapses after one mistake.*
-- **Unreadable scans** stay blank/editable on the uncertain field and block approval until a human confirms the value.
-- **Conflicting sources** (e.g., invoice vs. PO variance) render a side-by-side diff showing the exact dollar delta and three explicit actions: *Override & Approve with Note*, *Hold & Flag Vendor*, or *Reject*.
-- **High-stakes payouts** above the user's threshold force mandatory human sign-off even when all extraction checks pass.
-- Every edit, override, hold, rejection, or approval records a **structured reason chip** (`OCR misread`, `Updated rate card`, `One-time exception`, `Wrong PO`) into an immutable timestamped Audit Log and queues a vendor-level rule for future runs.
+LedgerCheck enforces a strict **3-layer boundary** between AI and money:
+1. **Layer 1 — Probabilistic Extraction (Vision/Layout OCR):** Extracts raw text, line items, bounding-box coordinates `(x, y, w, h)`, and field-level token confidence. **Never computes totals, never guesses smudged fields, and never approves payouts.**
+2. **Layer 2 — Deterministic Verification Engine (`<20ms` code):** Runs pure arithmetic and policy checks on extracted fields—line-item sums, tax percentages, PO rate/cap variance (`>2%`), and duplicate wire hashing (`vendor_id + shipment_ref + amount`).
+3. **Layer 3 — Hard Policy Gate & Immutable Audit Log:** Code-enforced locks prevent 1-click approval whenever OCR abstains (`<0.85`), a deterministic check fails, or a payout exceeds the team's dollar threshold (`$1,000` default). Every human override writes a structured telemetry event (`old -> new`, `reason_code`, actor, UTC timestamp).
 
 ---
 
-### Week-by-Week Engineering Split (1 AI Eng + 1 Full-Stack Eng)
+## 3. 4-Week Sprint Scope (1 AI Engineer + 1 Full-Stack Engineer)
 
-| Week | AI Engineer | Full-Stack Engineer | Milestone / Exit Check |
-|---|---|---|---|
-| **Week 1** | Extraction pipeline returning field values **plus** bounding-box coordinates (`x, y, w, h`) and OCR quality flags per field. Benchmark on 100 real-style SMB invoices. | Onboarding screen (single guard rail + PDF/sample drop), queue shell, Postgres schema for invoices, PO CSV upload, and immutable `audit_events` table. | Drop any PDF → get parsed JSON + coordinates stored in < 8s. |
-| **Week 2** | Deterministic verifier module: exact math check, fuzzy duplicate detector (vendor + invoice # + total + date window), and PO line-item matcher returning explicit variance objects. | Split-screen review workspace (`InvoiceDocument` + `InspectionPanel`), interactive bounding-box hover/click sync, and staged extraction progress state. | Clean invoice flow works end-to-end with clickable inline citations. |
-| **Week 3** | Exception triage rules: unreadable-field abstention threshold (blank instead of guess), missing-PO fallback state, and latency timeout handler (> 8s fallback). | Conflict diff card, hard payout threshold gate modal, structured override reason chips, live Audit Log view, and export-ready CSV payout batch. | All 6 Failure Matrix states trigger reliably with zero silent guesses. |
-| **Week 4** | Shadow-mode logging & eval harness: compare AI extraction vs. human final values, compute Silent Error Rate and Override Rate, tune vendor-rule suggestion triggers. | Trust & Calibration header panel, `Reset` / rollback guardrails, telemetry events for activation & retention funnels, bug bash, and beta rollout behind feature flag. | Ready for 14-day Shadow Mode launch (see `05_metrics_and_experiment.md`). |
+With **two engineers for four weeks**, we ship **three tightly coupled features** and nothing else.
 
-**Scope trade-off rule:** If Week 2 OCR coordinate accuracy lags on messy scans, we cut multi-page line-item diffing first — *not* bounding boxes on the summary fields (Vendor, Invoice #, PO #, Subtotal, Tax, Total).
+### Feature 1: Zero-Setup Day-1 Drop-In (<2 Minutes to First Value)
+- Skip ERP OAuth on Day 1. New workspaces configure **one editable guardrail** (default: *"Require manual sign-off above $1,000"*) and drop in an invoice (or load a sample bill like `BRL-2026-3104`) to reach a verified review screen in under 60 seconds.
 
----
+### Feature 2: Grounded Verification View (Proof Over `%` Scores)
+- Replaces abstract confidence percentages with a split-screen ledger: invoice scan on the left, extracted fields + deterministic `PASS / FAIL / SKIPPED` checks on the right.
+- Hovering or clicking any extracted field highlights the exact `(x, y, w, h)` bounding box on the invoice scan (`Region B4 · Line Total`) so a reviewer verifies a clean bill in under 5 seconds without scanning the full document.
+- Keyboard-first triage (`J`/`K` navigate, `A` approve when unlocked, `H` hold) keeps throughput high on clean bills.
 
-## 4. Anti-Roadmap (What I Explicitly Cut)
+### Feature 3: Exception-First Review, Hard Payout Locks & Auditable Overrides
+- **Abstain-first OCR:** Unreadable regions (like `APX-2026-0842` Line 3) stay blank and editable, never back-calculated, and disable approval until confirmed.
+- **Structured Conflict Diffs:** Multi-source mismatches (like `NSF-9914` vs. `PO-4910` and prior wire `NSF-9880`) render side-by-side dollar/percentage deltas with `Hold & Flag Vendor` as the default primary action.
+- **Hard `$1,000` Cap & Override Feedback Loop:** High-value bills (like `KST-2026-1190`, `$1,850.00`) always require explicit human sign-off even when 4/4 checks pass. Any edit or override captures a 1-click reason chip (`OCR misread`, `Updated rate card`, `Approved one-time fee`, `Wrong PO`, `Non-PO expense`), writes to an immutable Audit Log, and queues vendor-level rules.
 
-These four ideas looked attractive in brainstorming. Shipping any of them in this sprint would break scope or increase Week-3 churn risk.
+### Realistic 4-Week Engineering Plan
 
-| Cut Feature | Why We Are Saying No Right Now | Primary Reason |
-|---|---|---|
-| **Full 2-way ERP sync (NetSuite, Tally, QuickBooks)** | Building and maintaining bidirectional OAuth, tax-code mapping, and sync conflict recovery takes 3–4 weeks alone and recreates the Day-1 setup wall. CSV export + lightweight PO upload gives 85% of the value in Week 1. | **Effort & Activation** |
-| **Autonomous auto-pay in Month 1** | Moving real money automatically before a team sees 50+ accurate runs violates the exact trust problem we are trying to solve. One silent error destroys the account permanently. Auto-approve only unlocks in Stage 3 after strict Shadow Mode proof. | **Risk** |
-| **Conversational AI chat sidebar ("Ask your invoices")** | Operators clearing 40 invoices on a Friday afternoon want pass/fail checks and one-click evidence — not a blank prompt box they have to interrogate. Chat also invites hallucinated summaries without citations. | **User Evidence & Trust** |
-| **No-code custom workflow / approval-chain builder** | Multi-step conditional routing adds schema complexity, onboarding fatigue, and edge cases. One editable dollar threshold (`>$1,000`) covers the core SMB gate in 10 seconds. | **Effort & Scope** |
-
----
-
-## 5. AI Failure Matrix (6 Required Cases)
-
-Every non-happy path has an intentional UI response, exact wording, fallback behavior, and captured signal. No silent guesses.
-
-| Situation | Trigger & Example | UX Pattern | Exact Microcopy | Fallback Behavior | Feedback Signal Captured |
-|---|---|---|---|---|---|
-| **1. Low confidence / unreadable scan** | OCR region quality fails threshold (e.g., smudged/cropped tax or total line on *Northstar Freight* bill `#NF-8821`). | Highlight blurred region in amber on left scan. Leave the uncertain field **blank and editable** — never pre-fill a guess. Disable primary Approve button until confirmed. | `"Couldn't read tax line cleanly — verify against scan before approving."` | User enters/confirms value directly from scan (or holds invoice). Re-runs math check live before enabling Approve. | `field_abstained`, `field_id`, `manual_entered_value`, `scan_quality_score`, `time_to_verify_ms`. |
-| **2. Conflicting sources** | Invoice total or quantity disagrees with PO or rate card (e.g., *Apex Packaging* bills `$2,450.00` for 50 units vs. `PO #4910` at `$2,100.00` for 45 units). | Side-by-side variance diff card showing both values, exact delta (`+$350.00`), and source labels. Offer 3 explicit buttons: *Override & Approve with Note*, *Hold & Flag Vendor*, *Reject*. | `"Amount conflict: Invoice bills $2,450.00, but PO #4910 authorizes $2,100.00 (+$350.00 variance). Resolve before queueing payment."` | Cannot one-click approve. Override requires a structured reason chip + short note; Hold moves bill out of payout queue with vendor flag. | `conflict_resolved`, `resolution_action` (`override`/`hold`/`reject`), `variance_amount`, `reason_chip`, `note_text`. |
-| **3. User overrides AI suggestion** | Operator edits an extracted field or approves past a warning (e.g., changes invoice total from `$1,180.00` to `$1,140.00` due to updated freight tariff). | Inline edit state with required structured reason chips (`OCR misread`, `Updated rate card`, `One-time exception`, `Wrong PO`). Immediate toast confirming audit record and queued vendor rule when repeated. | `"Saved change ($1,180.00 → $1,140.00). Logged to Audit Log. Tag reason to improve checks for this vendor."` | Original AI value is preserved immutably alongside final human value (`old → new`). Vendor rule is *suggested/queued*, never silently enforced on past records. | `override_recorded`, `vendor_id`, `field_id`, `ai_value`, `human_value`, `reason_chip`, `rule_candidate_queued`. |
-| **4. Irreversible high-stakes action (> $1,000 payout)** | Verified payout exceeds workspace threshold (e.g., *Kestrel Cloud Infrastructure* invoice for `$1,840.00` with 3/3 checks passed, policy cap `$1,000.00`). | Mandatory human sign-off banner + confirmation modal showing exact bank payout amount, vendor name, and due date. Auto-approve is disabled regardless of check status. | `"Irreversible payout > $1,000.00 threshold. All 3 checks passed, but manual sign-off is required before queueing payment."` | User must explicitly tick/confirm amount & bank action (plus reason if any warning exists). Cancel returns invoice to `Pending Review` untouched. | `high_stakes_gate_shown`, `policy_threshold`, `signoff_actor`, `confirmed_amount`, `override_warning_reason`. |
-| **5. [Stretch] Slow response (> 8 seconds)** | PDF extraction or PO lookup exceeds 8s (e.g., multi-page scanned attachment during peak load). | Replace spinner with calm elapsed status, keep queue interactive, and offer immediate manual entry option so the operator is never blocked waiting. | `"Still reading this scan (taking longer than usual). Keep waiting, or fill the 4 key fields manually to finish now."` | At 15s timeout, gracefully degrade to side-by-side PDF viewer with blank editable form (`Vendor`, `Invoice #`, `Due Date`, `Total`) + automatic background retry option. | `extraction_timeout`, `elapsed_ms`, `user_chose_manual_fallback` (`true`/`false`), `page_count`. |
-| **6. [Stretch] Missing data (no PO or vendor record)** | Invoice arrives with no matching PO in uploaded records or from an unrecognized vendor (e.g., *Brightline Print Co.* ad-hoc rush order, `PO #N/A`). | Amber info banner separating *extraction health* from *missing context*. Show `"PO check skipped — no matching PO found"` instead of a scary red failure or false green pass. | `"No matching PO found for Brightline Print Co. Verify unit pricing manually, attach a PO, or hold for requester confirmation."` | Route to manual-approval path (never auto-approve). Offer actions to *Link PO Manually*, *Approve as Non-PO Expense*, or *Hold for Requester*. | `missing_source_flag`, `missing_type` (`po`/`vendor_master`), `resolution_path`, `non_po_approver_id`. |
+| Week | AI Engineer (1) | Full-Stack Engineer (1) |
+| :--- | :--- | :--- |
+| **Week 1** | Layout OCR pipeline returning text + `(x, y, w, h)` bounding boxes + `<0.85` abstain threshold | Core schema (`invoices`, `purchase_orders`, `audit_events`), `<2m` Day-1 onboarding, split-screen document viewer |
+| **Week 2** | Deterministic rule engine (`<20ms` line/tax math, PO variance, duplicate wire hash) | Click/hover bounding-box overlay, keyboard triage (`J/K/A/H`), collapsible pipeline trace UI |
+| **Week 3** | Override telemetry -> vendor rule queue + progressive streaming for `>8s` PDF fallback | Exception UI (blank OCR blocker, PO variance diff, `$1,000` policy gate, missing-PO fallback) + Audit Log with raw JSON view |
+| **Week 4** | Shadow-mode eval harness across 500 historical bills, golden-set regression suite, latency p95 tuning | End-to-end edge-case QA, event instrumentation for Part E guardrails, production deployment |
 
 ---
 
-## 6. Key Risks & Open Questions
+## 4. Anti-Roadmap (4 Tempting Features Cut From Sprint 1)
 
-1. **False-positive fatigue on vendor conflicts:** If PO data uploaded by SMBs is stale, conflict banners may fire too often and mimic the "recheck everything" problem. *Mitigation:* Allow a per-vendor tolerance rule (e.g., ignore variances `< 2%`) explicitly approved by the operator.
-2. **Coordinate drift on skewed phone photos:** Vendors occasionally send tilted WhatsApp photos of printed bills. *Mitigation:* In Week 1, test coordinate reliability on skewed scans; fall back to field-level region crop previews if full-page boxes drift.
-3. **Real-world override honesty:** If selecting a reason chip feels tedious, users might click the first chip (`OCR misread`) every time. *Mitigation:* Limit to 4 plain-language chips, single click, and track chip distribution weekly in Shadow Mode.
-4. **Open question to resolve from `01_user_research.md`:** What median payout threshold triggers mandatory owner sign-off in 15–150 person companies (`$500`, `$1,000`, or `₹50,000`)? Confirm before locking the default.
+| Cut Feature | Why It's Tempting | Why We Cut It (Effort / Evidence / Risk) |
+| :--- | :--- | :--- |
+| **1. Two-Way ERP Sync (QuickBooks / NetSuite / Tally)** | Finance teams eventually want approved bills auto-posted to their accounting ledger. | **Effort + Day-1 Friction:** Brittle OAuth and chart-of-accounts mapping would eat 3+ weeks of our single Full-Stack Engineer and recreate the exact Day-1 setup wall driving early churn. CSV export covers Sprint 1. |
+| **2. Autonomous Auto-Pay in Month 1** | "Zero-touch AP" is an easy headline. | **Risk + User Evidence:** Our teardown showed how fast one quiet mistake breaks trust, and operators refuse blind payouts before trust is earned (`[TODO: cite P1/P2/P3 quote]`). Selective auto-approve is gated behind Stage 3 in `05_metrics_and_experiment.md`. |
+| **3. Conversational "Ask AI" Chat Sidebar** | Fast to bolt on and popular in AI demos. | **Competitive Evidence (Part B):** Running ChatGPT and Notion AI proved free-form chat forces line-by-line re-reading, fails to lock wires, and burns `8s` on 10 plain-text lines. Structured diffs and clickable bounding boxes beat prose. |
+| **4. Custom No-Code Approval Workflow Builder** | Mid-market buyers ask for multi-branch rules (*"if dept = Ops AND amount > X..."*). | **Effort vs. Impact:** A drag-and-drop rule builder blows up our 4-week budget. One editable dollar threshold (`$1,000`) plus a `2%` PO variance rule covers the highest-stakes risk for 15–150 person SMBs. |
+
+---
+
+## 5. AI Failure Matrix (4 Mandatory + 2 Stretch Cases)
+
+Exact microcopy and invoice examples below mirror our live prototype (`LedgerCheck`) word-for-word.
+
+| Situation | Trigger & Live Example | UX Pattern | Exact Microcopy | Fallback Behavior | Feedback Signal Captured |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **1. Low Confidence / Unreadable Scan** | OCR token confidence `< 0.85` on a numeric field (e.g., `APX-2026-0842` Line 3: smudged `?? boxes` + `$72` Local Tax error). | Blur/amber-highlight the unreadable patch on the left scan; leave extracted field **blank and editable** (never silently derived as `10`); disable `Approve` CTA until confirmed. | *"Couldn't read this field cleanly on the scan. Check the highlighted area and enter the value to continue."* | Blocks blind approval; forces human entry or 1-click `Hold for Corrected Invoice` to vendor. | `ocr_abstain_resolved`: bounding-box crop, manual value entered, vendor template ID -> OCR retraining set. |
+| **2. Conflicting Sources** | Invoice rate, total, or shipment disagrees with PO or prior payment log (e.g., `NSF-9914`: `$5,300` vs. `PO-4910` `$3,700` cap `+43.2%`, duplicate `$1,850` wire `NSF-9880`, unindexed `$1,400` surcharge). | Red side-by-side structured diff comparing **Invoice vs. PO / Payment Log** with exact `$` and `%` delta; promotes `Hold & Flag Vendor` as default primary button. | *"Conflict detected: $5,300.00 exceeds PO-4910 cap ($3,700.00, +43.2%) and matches prior wire NSF-9880 ($1,850.00). Hold for vendor or record an override with Finance sign-off."* | Hard-blocks 1-click approval; secondary `Override & Approve` requires both a structured reason chip and Finance Head confirmation. | `source_conflict_resolved`: conflict type (`po_variance`, `duplicate_wire`, `unindexed_fee`), `$` delta, resolution choice, note. |
+| **3. User Overrides AI Suggestion** | Reviewer edits any extracted field or overrides an AI hold (e.g., vendor raised rates before PO was updated). | Inline popover requiring 1 click on a structured reason chip (`OCR misread`, `Updated rate card`, `Approved one-time fee`, `Wrong PO`) before saving; live toast confirms audit log write. | *"Updating field value. Pick a quick reason for the audit log: [OCR misread] [Updated rate card] [Approved one-time fee] [Wrong PO]"* | Human value immediately becomes ground truth; writes immutable `old -> new` diff + actor + UTC timestamp to Audit Log. | `invoice_field_overridden`: `(field, ai_value, human_value, reason_code, vendor_id)` -> live **Human Override Rate** guardrail & vendor rule queue. |
+| **4. Irreversible High-Stakes Action** | Any invoice exceeding the workspace payout threshold (`> $1,000` default), even when 4/4 checks pass (e.g., `KST-2026-1190`, `$1,850.00` against `PO-4885`). | Sticky amber policy banner above CTA + mandatory verification checkbox (`Verified vendor bank ref & PO-4885 match`) unlocking final wire queue. | *"High-value payout ($1,850.00 exceeds your $1,000.00 cap). All 4 checks passed, but payouts over $1,000 always require manual sign-off."* | Hard code-level block preventing auto-approve or bulk-approve; logs explicit Finance sign-off in immutable Audit Log. | `high_value_gate_signed`: review dwell time, citation click count prior to sign-off, approve vs. hold ratio above cap. |
+| **5. [Stretch] Slow Response (`> 8s`)** | Large multi-page PDF or OCR queue exceeds `8.0s` (directly addressing Notion AI's `Worked for 8s` drag on 10 lines in Part B). | Render PDF immediately at `0ms`; surface deterministic header checks at `~1.2s`; at `>8s`, dismiss blocking spinner and show non-blocking amber unlock banner. | *"Deep line-item extraction is taking longer than usual (>8s). You can enter the 3 required totals manually now or keep reviewing the next bill."* | Never traps reviewer on a spinner; offers working `Manual 3-Field Entry` or `Skip to Next Bill` while extraction completes in background. | `extraction_timeout_8s`: PDF page count, byte size, elapsed ms, and % choosing manual fallback vs. skip vs. abandon. |
+| **6. [Stretch] Missing Data** | Invoice arrives with no PO number or an unindexed vendor (e.g., `VLT-2026-0091`, `$420.00`, Veltro Office Catering). | Neutral slate/amber `Unmatched Context` badge separating checks that passed (`Math`, `Tax`, `Duplicate`) from checks that could not run (`PO Match: Skipped`). | *"No matching PO found for this vendor. Math and tax checks passed, but rate verification was skipped—verify manually or link an existing PO."* | Never fakes a green "All Checks Passed" badge; disables auto-approval; offers 1-click `Link Existing PO` or `Approve as Non-PO Expense` with mandatory note. | `missing_po_encountered`: workspace non-PO rate, PO-link vs. non-PO split, repeat unindexed vendor count. |
+
+---
+
+## 6. Core Product Trade-Offs (Live Defense Summary)
+
+1. **Speed on clean bills, intentional friction on risky bills:** Clean invoices under `$1,000` (`BRL-2026-3104`) take 1 click or pressing `A`. Extra clicks (blank field entry, reason chips, sign-off checkboxes) fire *only* when risk is provable.
+2. **Code enforces trust; AI assists extraction:** Keeping arithmetic, duplicate hashing, and `$1,000` payout caps in deterministic TypeScript/backend code prevents LLM hallucinations from ever reaching a wire transfer.
+3. **Earn automation instead of assuming it:** Shipping Assisted Review first sacrifices "zero-touch" marketing copy on Day 1, but directly fixes the 68% Week-3 churn by proving accuracy transparently before selective auto-approve unlocks in Stage 3 (`05_metrics_and_experiment.md`).

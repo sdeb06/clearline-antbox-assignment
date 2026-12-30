@@ -1,16 +1,22 @@
 import { useState } from 'react'
-import { X, ShieldAlert, AlertTriangle, XCircle } from 'lucide-react'
-import { REASON_CHIPS, formatMoney } from '../data/seedData'
-import { InvoiceRecord, ReasonChip } from '../types/ledger'
+import { X } from 'lucide-react'
+import { REASON_CODES, formatMoney } from '../data/seedData'
+import { InvoiceRecord, ReasonCode } from '../types/ledger'
 
-export type ModalMode = 'override_approve' | 'high_stakes_approve' | 'hold' | 'reject' | 'non_po_approve'
+export type ModalMode =
+  | 'high_stakes_approve'
+  | 'override_conflict'
+  | 'override_tax'
+  | 'non_po_approve'
+  | 'hold'
+  | 'reject'
 
 interface OverrideModalProps {
   mode: ModalMode
   invoice: InvoiceRecord
   payoutThreshold: number
   onClose: () => void
-  onConfirm: (reason: ReasonChip, note: string) => void
+  onConfirm: (reason: ReasonCode, note: string) => void
 }
 
 export function OverrideModal({
@@ -20,133 +26,130 @@ export function OverrideModal({
   onClose,
   onConfirm,
 }: OverrideModalProps) {
-  const defaultReason: ReasonChip =
+  const defaultReason: ReasonCode =
     mode === 'non_po_approve'
-      ? 'Approved non-PO spend'
-      : mode === 'high_stakes_approve'
-        ? 'Verified against scan'
-        : 'Updated rate card'
+      ? 'Non-PO expense'
+      : mode === 'override_conflict'
+        ? 'Approved one-time fee'
+        : mode === 'override_tax'
+          ? 'Updated rate card'
+          : 'Approved one-time fee'
 
-  const [reason, setReason] = useState<ReasonChip>(defaultReason)
+  const [reason, setReason] = useState<ReasonCode>(defaultReason)
   const [note, setNote] = useState('')
-  const [confirmedAmount, setConfirmedAmount] = useState(false)
+  const [checked, setChecked] = useState(false)
 
-  const config = {
-    override_approve: {
-      title: 'Override warning & approve payout',
-      subtitle: `Record why you are approving ${formatMoney(invoice.total)} despite the PO variance (+$350.00).`,
-      cta: 'Override & Approve',
-      ctaCls: 'bg-[#111827] hover:bg-[#1F2937] text-white',
-      icon: AlertTriangle,
-      iconCls: 'text-[#B45309]',
-      requireCheckbox: true,
-      requireNote: true,
-      showReasons: true,
-    },
+  const meta = {
     high_stakes_approve: {
-      title: 'Mandatory sign-off — High-stakes payout',
-      subtitle: `This payout exceeds your ${formatMoney(payoutThreshold)} policy threshold. All 3 extraction checks passed, but explicit human confirmation is required.`,
-      cta: `Confirm & Queue ${formatMoney(invoice.total)}`,
+      title: 'Manual Sign-Off Required',
+      subtitle: `High-value payout (${formatMoney(invoice.statedTotal)} exceeds your ${formatMoney(payoutThreshold)} cap). All 4 checks passed, but payouts over ${formatMoney(payoutThreshold)} always require manual sign-off.`,
+      cta: `Release Wire (${formatMoney(invoice.statedTotal)})`,
       ctaCls: 'bg-[#15803D] hover:bg-[#166534] text-white',
-      icon: ShieldAlert,
-      iconCls: 'text-[#B45309]',
-      requireCheckbox: true,
-      requireNote: false,
       showReasons: false,
+      requireNote: false,
+      checkboxLabel: `Verified vendor bank ref & ${invoice.poNumber ?? 'PO'} match`,
+    },
+    override_conflict: {
+      title: 'Finance Head Override — Multi-Source Conflict',
+      subtitle: `Approving ${formatMoney(invoice.statedTotal)} overrides PO-4910 cap (+$1,600.00 / +43.2%) and duplicate wire flag NSF-9880.`,
+      cta: 'Override & Release Wire',
+      ctaCls: 'bg-[#111827] hover:bg-[#1F2937] text-white',
+      showReasons: true,
+      requireNote: true,
+      checkboxLabel:
+        'Finance Head sign-off confirmed: verified Shipment #1 is not a duplicate of NSF-9880.',
+    },
+    override_tax: {
+      title: 'Override Local Tax Discrepancy (+$72.00)',
+      subtitle:
+        'Local Tax is billed at $180.00 vs $108.00 expected (9%). Select a reason code or adjust to $108.00 instead.',
+      cta: 'Save Override & Log',
+      ctaCls: 'bg-[#111827] hover:bg-[#1F2937] text-white',
+      showReasons: true,
+      requireNote: true,
+      checkboxLabel: null,
     },
     non_po_approve: {
-      title: 'Approve as non-PO expense',
-      subtitle: `No matching PO was found for ${invoice.vendorName}. Confirm unit pricing and log your approval reason.`,
-      cta: `Approve ${formatMoney(invoice.total)}`,
+      title: 'Approve as Non-PO Expense',
+      subtitle: `No matching PO found for ${invoice.vendorName}. Record a brief note justifying this spend.`,
+      cta: `Approve ${formatMoney(invoice.statedTotal)}`,
       ctaCls: 'bg-[#111827] hover:bg-[#1F2937] text-white',
-      icon: AlertTriangle,
-      iconCls: 'text-[#B45309]',
-      requireCheckbox: true,
-      requireNote: true,
       showReasons: true,
+      requireNote: true,
+      checkboxLabel: null,
     },
     hold: {
-      title: 'Hold & flag vendor',
-      subtitle: `Remove ${invoice.invoiceNumber} from this week's payout batch until the discrepancy is resolved.`,
-      cta: 'Hold Invoice',
+      title: `Hold & Flag ${invoice.invoiceNumber}`,
+      subtitle: 'Removes bill from the ACH wire queue until the vendor responds.',
+      cta: 'Hold & Flag Vendor',
       ctaCls: 'bg-[#B45309] hover:bg-[#92400E] text-white',
-      icon: AlertTriangle,
-      iconCls: 'text-[#B45309]',
-      requireCheckbox: false,
-      requireNote: true,
       showReasons: true,
+      requireNote: true,
+      checkboxLabel: null,
     },
     reject: {
-      title: 'Reject invoice',
-      subtitle: `Decline ${invoice.invoiceNumber} and log reason for vendor dispute.`,
+      title: `Reject ${invoice.invoiceNumber}`,
+      subtitle: 'Declines this bill permanently and logs the dispute reason.',
       cta: 'Reject Invoice',
       ctaCls: 'bg-[#B91C1C] hover:bg-[#991B1B] text-white',
-      icon: XCircle,
-      iconCls: 'text-[#B91C1C]',
-      requireCheckbox: false,
-      requireNote: true,
       showReasons: true,
+      requireNote: true,
+      checkboxLabel: null,
     },
   }[mode]
 
-  const Icon = config.icon
   const canSubmit =
-    (!config.requireCheckbox || confirmedAmount) &&
-    (!config.requireNote || note.trim().length >= 3)
+    (!meta.checkboxLabel || checked) && (!meta.requireNote || note.trim().length >= 3)
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#111827]/45 flex items-center justify-center p-4">
-      <div className="bg-white border border-[#E4E7EC] rounded-[8px] shadow-xl w-full max-w-md overflow-hidden">
-        <div className="px-5 py-4 border-b border-[#E4E7EC] flex items-start justify-between gap-3">
-          <div className="flex items-start gap-2.5">
-            <Icon className={`w-4 h-4 mt-0.5 shrink-0 ${config.iconCls}`} />
-            <div>
-              <h3 className="text-[14px] font-semibold text-[#111827]">{config.title}</h3>
-              <p className="text-[12px] text-[#4B5563] mt-0.5 leading-snug">{config.subtitle}</p>
-            </div>
+    <div className="fixed inset-0 z-50 bg-[#111827]/40 flex items-center justify-center p-4">
+      <div className="bg-white border border-[#D1D5DB] rounded-[6px] shadow-lg w-full max-w-md overflow-hidden">
+        <div className="px-4 py-3 border-b border-[#E5E7EB] flex items-start justify-between gap-3">
+          <div>
+            <h3 className="text-[13px] font-semibold text-[#111827]">{meta.title}</h3>
+            <p className="text-[11px] text-[#6B7280] mt-0.5 leading-snug">{meta.subtitle}</p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="text-[#6B7280] hover:text-[#111827] cursor-pointer"
+            className="text-[#9CA3AF] hover:text-[#111827] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-5 space-y-4">
-          {/* Payout summary strip */}
-          <div className="bg-[#F8F9FA] border border-[#E4E7EC] rounded-[6px] px-3 py-2.5 flex items-center justify-between text-[12px]">
-            <div>
-              <div className="font-medium text-[#111827]">{invoice.vendorName}</div>
-              <div className="num text-[11px] text-[#4B5563]">
-                {invoice.invoiceNumber} · Due {invoice.dueDate}
+        <div className="p-4 space-y-3.5 text-[12px]">
+          <div className="bg-[#F7F8F9] border border-[#E5E7EB] rounded-[4px] px-3 py-2 flex items-center justify-between">
+            <div className="min-w-0">
+              <div className="font-medium text-[#111827] truncate">{invoice.vendorName}</div>
+              <div className="num text-[10px] text-[#6B7280]">
+                {invoice.invoiceNumber} · {invoice.vendorBankRef}
               </div>
             </div>
-            <div className="num text-[15px] font-bold text-[#111827]">
-              {formatMoney(invoice.total)}
+            <div className="num text-[14px] font-bold text-[#111827] shrink-0 ml-2">
+              {formatMoney(invoice.statedTotal)}
             </div>
           </div>
 
-          {config.showReasons && (
+          {meta.showReasons && (
             <div>
-              <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#4B5563] mb-2">
-                Structured reason chip
-              </label>
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-[#6B7280] mb-1.5">
+                Reason Code
+              </div>
               <div className="flex flex-wrap gap-1.5">
-                {REASON_CHIPS.map((chip) => (
+                {REASON_CODES.map((code) => (
                   <button
-                    key={chip}
+                    key={code}
                     type="button"
-                    onClick={() => setReason(chip)}
-                    className={`text-[12px] px-2.5 py-1 rounded-[5px] border transition-colors cursor-pointer ${
-                      reason === chip
+                    onClick={() => setReason(code)}
+                    className={`text-[11px] px-2 py-1 rounded-[3px] border cursor-pointer ${
+                      reason === code
                         ? 'bg-[#111827] text-white border-[#111827]'
-                        : 'bg-white text-[#4B5563] border-[#D1D5DB] hover:border-[#111827]'
+                        : 'bg-white text-[#374151] border-[#D1D5DB] hover:border-[#111827]'
                     }`}
                   >
-                    {chip}
+                    {code}
                   </button>
                 ))}
               </div>
@@ -154,8 +157,8 @@ export function OverrideModal({
           )}
 
           <div>
-            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#4B5563] mb-1.5">
-              Audit note {config.requireNote ? '(required)' : '(optional)'}
+            <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#6B7280] mb-1">
+              Audit Note {meta.requireNote ? '(required)' : '(optional)'}
             </label>
             <textarea
               rows={2}
@@ -163,47 +166,41 @@ export function OverrideModal({
               onChange={(e) => setNote(e.target.value)}
               placeholder={
                 mode === 'hold'
-                  ? 'e.g., Emailed vendor AR to confirm 45 vs 50 carton shipment.'
-                  : mode === 'override_approve'
-                    ? 'e.g., Ops lead approved 5 extra cartons on Dec 19 Slack thread.'
-                    : 'Short context for the immutable audit log…'
+                  ? 'e.g., Requested revised invoice correcting +$72 tax overcharge.'
+                  : 'Short explanation written to immutable audit log…'
               }
-              className="w-full text-[12px] px-3 py-2 border border-[#D1D5DB] rounded-[5px] text-[#111827] focus:outline-none focus:border-[#111827] resize-none"
+              className="w-full px-2.5 py-1.5 text-[12px] border border-[#D1D5DB] rounded-[4px] focus:outline-none focus:border-[#111827] resize-none"
             />
           </div>
 
-          {config.requireCheckbox && (
-            <label className="flex items-start gap-2.5 text-[12px] text-[#111827] cursor-pointer bg-[#FFFBEB] border border-[#FDE68A] rounded-[5px] p-2.5">
+          {meta.checkboxLabel && (
+            <label className="flex items-start gap-2 bg-[#FFFBEB] border border-[#FDE68A] rounded-[4px] p-2.5 text-[11px] text-[#111827] cursor-pointer">
               <input
                 type="checkbox"
-                checked={confirmedAmount}
-                onChange={(e) => setConfirmedAmount(e.target.checked)}
+                checked={checked}
+                onChange={(e) => setChecked(e.target.checked)}
                 className="mt-0.5 accent-[#111827]"
               />
-              <span>
-                I confirm queueing an irreversible ACH payout of{' '}
-                <strong className="num">{formatMoney(invoice.total)}</strong> to{' '}
-                <strong>{invoice.vendorName}</strong>.
-              </span>
+              <span>{meta.checkboxLabel}</span>
             </label>
           )}
         </div>
 
-        <div className="px-5 py-3 bg-[#F8F9FA] border-t border-[#E4E7EC] flex items-center justify-end gap-2">
+        <div className="px-4 py-2.5 bg-[#F7F8F9] border-t border-[#E5E7EB] flex items-center justify-end gap-2">
           <button
             type="button"
             onClick={onClose}
-            className="text-[12px] font-medium px-3 py-1.5 rounded-[5px] border border-[#D1D5DB] bg-white text-[#4B5563] hover:text-[#111827] cursor-pointer"
+            className="text-[11px] font-medium px-3 py-1.5 rounded-[4px] border border-[#D1D5DB] bg-white text-[#374151] hover:text-[#111827] cursor-pointer"
           >
-            Cancel
+            Cancel <kbd className="ml-1">Esc</kbd>
           </button>
           <button
             type="button"
             disabled={!canSubmit}
             onClick={() => onConfirm(reason, note.trim())}
-            className={`text-[12px] font-medium px-3.5 py-1.5 rounded-[5px] transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${config.ctaCls}`}
+            className={`text-[11px] font-medium px-3.5 py-1.5 rounded-[4px] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${meta.ctaCls}`}
           >
-            {config.cta}
+            {meta.cta}
           </button>
         </div>
       </div>

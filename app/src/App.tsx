@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { AuditLogView } from './components/AuditLogView'
 import { InspectionPanel } from './components/InspectionPanel'
 import { InvoiceDocument } from './components/InvoiceDocument'
 import { InvoiceQueue } from './components/InvoiceQueue'
 import { OnboardingFlow } from './components/OnboardingFlow'
 import { ReviewerFlowBar } from './components/ReviewerFlowBar'
+import { ShortcutsModal } from './components/ShortcutsModal'
 import { SidebarNav } from './components/SidebarNav'
 import { ToastBanner } from './components/ToastBanner'
 import { TopMetricsBar } from './components/TopMetricsBar'
@@ -17,59 +18,116 @@ export default function App() {
     state,
     selectedInvoice,
     metrics,
-    toast,
-    clearToast,
+    notice,
+    clearNotice,
     setActiveView,
     selectInvoice,
+    setSlowSimActive,
     setPayoutThreshold,
     completeOnboarding,
     dismissReviewerBar,
     restoreReviewerBar,
-    setSlowFallback,
-    updateInvoiceField,
+    logCitationInspect,
+    logTimeoutFallback,
+    updateField,
     resolveInvoice,
-    promoteVendorRule,
-    resetDemoState,
+    toggleRuleStatus,
+    resetDemo,
   } = useLedgerStore()
 
   const [activeField, setActiveField] = useState<FieldKey | null>(null)
+  const [showShortcuts, setShowShortcuts] = useState(false)
+  const [shortcutTrigger, setShortcutTrigger] = useState<{
+    type: 'approve' | 'hold' | 'close'
+    nonce: number
+  } | null>(null)
 
-  const openPendingCount = state.invoices.filter(
+  const goNextInvoice = (dir: 1 | -1) => {
+    const idx = state.invoices.findIndex((i) => i.id === selectedInvoice.id)
+    const nextIdx = (idx + dir + state.invoices.length) % state.invoices.length
+    setActiveField(null)
+    selectInvoice(state.invoices[nextIdx].id)
+  }
+
+  // Global keyboard-first triage shortcuts (J/K/A/H/Esc/?)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null
+      const typing =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+
+      if (e.key === 'Escape') {
+        setShowShortcuts(false)
+        setShortcutTrigger({ type: 'close', nonce: Date.now() })
+        return
+      }
+      if (typing || e.metaKey || e.ctrlKey || e.altKey) return
+
+      if (e.key === '?') {
+        e.preventDefault()
+        setShowShortcuts((v) => !v)
+        return
+      }
+
+      if (state.activeView !== 'workspace') return
+
+      const lower = e.key.toLowerCase()
+      if (lower === 'j') {
+        e.preventDefault()
+        goNextInvoice(1)
+      } else if (lower === 'k') {
+        e.preventDefault()
+        goNextInvoice(-1)
+      } else if (lower === 'a') {
+        e.preventDefault()
+        setShortcutTrigger({ type: 'approve', nonce: Date.now() })
+      } else if (lower === 'h') {
+        e.preventDefault()
+        setShortcutTrigger({ type: 'hold', nonce: Date.now() })
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  })
+
+  const openCount = state.invoices.filter(
     (i) => !['approved', 'held', 'rejected'].includes(i.status),
   ).length
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F8F9FA] text-[#111827]">
+    <div className="min-h-screen flex flex-col bg-[#F7F8F9] text-[#111827]">
       {!state.reviewerBarDismissed && (
         <ReviewerFlowBar
           activeView={state.activeView}
           selectedInvoiceId={state.selectedInvoiceId}
-          slowFallbackActive={state.slowFallbackActive}
-          onJumpFlow1={() => {
-            setSlowFallback(false)
+          slowSimActive={state.slowSimActive}
+          onJumpOnboarding={() => {
+            setSlowSimActive(false)
             setActiveView('onboarding')
           }}
-          onJumpFlow2={() => {
+          onJumpClean={() => {
             setActiveField(null)
-            selectInvoice('inv-clean-4821')
+            selectInvoice('BRL-2026-3104')
           }}
-          onJumpFlow3={(id) => {
+          onJumpException={(id) => {
             setActiveField(null)
             selectInvoice(id)
           }}
-          onJumpFlow4={() => {
-            setSlowFallback(false)
-            setActiveView('audit')
+          onSimulateSlow={() => {
+            setActiveField(null)
+            setSlowSimActive(true)
           }}
-          onToggleSlowFallback={() => {
-            if (state.activeView !== 'workspace') {
-              setActiveView('workspace')
-            }
-            setSlowFallback(!state.slowFallbackActive)
+          onJumpAudit={() => {
+            setSlowSimActive(false)
+            setActiveView('audit')
           }}
           onReset={() => {
             setActiveField(null)
-            resetDemoState()
+            resetDemo()
           }}
           onDismiss={dismissReviewerBar}
         />
@@ -79,33 +137,40 @@ export default function App() {
         <OnboardingFlow
           initialThreshold={state.payoutThreshold}
           onComplete={completeOnboarding}
-          onSkipToWorkspace={() => setActiveView('workspace')}
+          onSkipToQueue={() => setActiveView('workspace')}
         />
       ) : (
-        <div className="flex-1 flex min-h-0 overflow-hidden" style={{ height: state.reviewerBarDismissed ? '100vh' : 'calc(100vh - 34px)' }}>
+        <div
+          className="flex-1 flex min-h-0 overflow-hidden"
+          style={{
+            height: state.reviewerBarDismissed ? '100vh' : 'calc(100vh - 33px)',
+          }}
+        >
           <SidebarNav
             activeView={state.activeView}
-            pendingCount={openPendingCount}
+            openCount={openCount}
             auditCount={state.auditLog.length}
-            payoutThreshold={state.payoutThreshold}
             rulesCount={state.vendorRules.length}
+            payoutThreshold={state.payoutThreshold}
             reviewerBarDismissed={state.reviewerBarDismissed}
             onSelectView={(v) => {
               setActiveField(null)
               setActiveView(v)
             }}
             onRestoreReviewerBar={restoreReviewerBar}
+            onOpenShortcuts={() => setShowShortcuts(true)}
           />
 
           <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
             <TopMetricsBar
-              reviewedInvoices={metrics.reviewedInvoices}
-              totalInvoices={metrics.totalInvoices}
-              cleanRate={metrics.cleanRate}
+              cleared={metrics.cleared}
+              total={metrics.total}
+              queuedWireTotal={metrics.queuedWireTotal}
+              catchRate={metrics.catchRate}
               overrideRate={metrics.overrideRate}
-              overrideCount={metrics.overrideCount}
-              guardrailsActive={metrics.guardrailsActive}
-              totalQueuedAmount={metrics.totalQueuedAmount}
+              humanOverrides={metrics.humanOverrides}
+              queuedRules={metrics.queuedRules}
+              activeRules={metrics.activeRules}
               onOpenCalibration={() => setActiveView('calibration')}
             />
 
@@ -129,12 +194,19 @@ export default function App() {
                   invoice={selectedInvoice}
                   payoutThreshold={state.payoutThreshold}
                   activeField={activeField}
-                  slowFallbackActive={state.slowFallbackActive}
+                  slowSimActive={state.slowSimActive}
+                  triggerAction={shortcutTrigger}
                   onSelectField={setActiveField}
-                  onUpdateField={updateInvoiceField}
+                  onInspectField={logCitationInspect}
+                  onLogTimeout={logTimeoutFallback}
+                  onUpdateField={updateField}
                   onResolve={resolveInvoice}
-                  onExitSlowFallback={() => setSlowFallback(false)}
-                  onOpenAuditLog={() => setActiveView('audit')}
+                  onExitSlowSim={() => setSlowSimActive(false)}
+                  onSkipToNext={() => {
+                    setSlowSimActive(false)
+                    goNextInvoice(1)
+                  }}
+                  onOpenAudit={() => setActiveView('audit')}
                 />
               </div>
             )}
@@ -152,21 +224,22 @@ export default function App() {
             {state.activeView === 'calibration' && (
               <TrustCalibrationView
                 payoutThreshold={state.payoutThreshold}
-                reviewedInvoices={metrics.reviewedInvoices}
-                totalInvoices={metrics.totalInvoices}
-                cleanRate={metrics.cleanRate}
+                cleared={metrics.cleared}
+                total={metrics.total}
+                catchRate={metrics.catchRate}
                 overrideRate={metrics.overrideRate}
-                overrideCount={metrics.overrideCount}
+                humanOverrides={metrics.humanOverrides}
                 vendorRules={state.vendorRules}
                 onUpdateThreshold={setPayoutThreshold}
-                onPromoteRule={promoteVendorRule}
+                onToggleRule={toggleRuleStatus}
               />
             )}
           </div>
         </div>
       )}
 
-      <ToastBanner toast={toast} onClose={clearToast} />
+      {showShortcuts && <ShortcutsModal onClose={() => setShowShortcuts(false)} />}
+      <ToastBanner notice={notice} onClose={clearNotice} />
     </div>
   )
 }

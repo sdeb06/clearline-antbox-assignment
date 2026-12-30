@@ -4,48 +4,57 @@ import {
   AlertTriangle,
   XCircle,
   MinusCircle,
-  ShieldAlert,
   Pencil,
   Check,
   X,
   Clock,
-  Link2,
 } from 'lucide-react'
-import { REASON_CHIPS, formatMoney } from '../data/seedData'
-import { FieldKey, InvoiceRecord, ReasonChip } from '../types/ledger'
+import { REASON_CODES, formatMoney } from '../data/seedData'
+import { FieldKey, InvoiceRecord, ReasonCode } from '../types/ledger'
 import { ConflictDiffCard } from './ConflictDiffCard'
 import { ModalMode, OverrideModal } from './OverrideModal'
+import { PipelineTraceDrawer } from './PipelineTraceDrawer'
 
 interface InspectionPanelProps {
   invoice: InvoiceRecord
   payoutThreshold: number
   activeField: FieldKey | null
-  slowFallbackActive: boolean
+  slowSimActive: boolean
+  triggerAction?: { type: 'approve' | 'hold' | 'close'; nonce: number } | null
   onSelectField: (field: FieldKey | null) => void
+  onInspectField: (invoice: InvoiceRecord, field: FieldKey) => void
+  onLogTimeout: (
+    invoice: InvoiceRecord,
+    resolution: 'manual_entry' | 'skip_next',
+    elapsedMs: number,
+  ) => void
   onUpdateField: (
     invoiceId: string,
     fieldKey: FieldKey,
     newValue: string,
-    reason: ReasonChip,
+    reason: ReasonCode,
     note?: string,
   ) => void
   onResolve: (
     invoiceId: string,
     action: 'approve' | 'override_approve' | 'hold' | 'reject',
-    reason?: ReasonChip,
+    reason?: ReasonCode | string,
     note?: string,
   ) => void
-  onExitSlowFallback: () => void
-  onOpenAuditLog: () => void
+  onExitSlowSim: () => void
+  onSkipToNext: () => void
+  onOpenAudit: () => void
 }
 
-const ORDERED_FIELDS: FieldKey[] = [
+const ORDERED_KEYS: FieldKey[] = [
   'vendor',
   'invoiceNumber',
   'poNumber',
   'dueDate',
+  'line3Qty',
   'subtotal',
-  'tax',
+  'stateTax',
+  'localTax',
   'total',
 ]
 
@@ -53,287 +62,434 @@ export function InspectionPanel({
   invoice,
   payoutThreshold,
   activeField,
-  slowFallbackActive,
+  slowSimActive,
+  triggerAction,
   onSelectField,
+  onInspectField,
+  onLogTimeout,
   onUpdateField,
   onResolve,
-  onExitSlowFallback,
-  onOpenAuditLog,
+  onExitSlowSim,
+  onSkipToNext,
+  onOpenAudit,
 }: InspectionPanelProps) {
   const [editingField, setEditingField] = useState<FieldKey | null>(null)
-  const [draftValue, setDraftValue] = useState('')
-  const [draftReason, setDraftReason] = useState<ReasonChip>('OCR misread')
-  const [blurTaxInput, setBlurTaxInput] = useState('')
-  const [poLinkInput, setPoLinkInput] = useState('')
+  const [draftVal, setDraftVal] = useState('')
+  const [draftReason, setDraftReason] = useState<ReasonCode>('OCR misread')
+  const [qtyInput, setQtyInput] = useState('')
+  const [selectedPoLink, setSelectedPoLink] = useState(
+    invoice.availablePos?.[0] ?? 'PO-4920 ($420.00 · Workplace Events)',
+  )
   const [modalMode, setModalMode] = useState<ModalMode | null>(null)
-  const [manualFallbackForm, setManualFallbackForm] = useState({
-    vendor: invoice.vendorName,
-    invNo: invoice.invoiceNumber,
-    dueDate: invoice.dueDate,
+  const [shakeApprove, setShakeApprove] = useState(false)
+  const [blockedHint, setBlockedHint] = useState<string | null>(null)
+
+  // Progressive >8s simulation state
+  const [elapsedMs, setElapsedMs] = useState(0)
+  const [showManual3Field, setShowManual3Field] = useState(false)
+  const [manualTotals, setManualTotals] = useState({
+    subtotal: '',
+    tax: '',
     total: '',
   })
 
   useEffect(() => {
     setEditingField(null)
-    setBlurTaxInput('')
-    setPoLinkInput('')
+    setQtyInput('')
     setModalMode(null)
-    setManualFallbackForm({
-      vendor: invoice.vendorName,
-      invNo: invoice.invoiceNumber,
-      dueDate: invoice.dueDate,
-      total: '',
-    })
-  }, [invoice.id, invoice.vendorName, invoice.invoiceNumber, invoice.dueDate])
+    setBlockedHint(null)
+    setSelectedPoLink(
+      invoice.availablePos?.[0] ?? 'PO-4920 ($420.00 · Workplace Events)',
+    )
+  }, [invoice.id, invoice.availablePos])
 
-  if (slowFallbackActive) {
+  useEffect(() => {
+    if (!slowSimActive) {
+      setElapsedMs(0)
+      setShowManual3Field(false)
+      return
+    }
+    setElapsedMs(1200)
+    const id = window.setInterval(() => {
+      setElapsedMs((prev) => (prev < 9600 ? prev + 800 : prev))
+    }, 320)
+    return () => window.clearInterval(id)
+  }, [slowSimActive])
+
+  const isTerminal = ['approved', 'held', 'rejected'].includes(invoice.status)
+  const qtyStillAbstained =
+    invoice.scenario === 'low_confidence_tax_error' &&
+    Boolean(invoice.fields.line3Qty?.uncertain)
+  const taxStillOpen =
+    invoice.scenario === 'low_confidence_tax_error' && !invoice.taxErrorResolved
+  const isConflict = invoice.status === 'conflict'
+  const isMissingPo = invoice.scenario === 'missing_po' && !invoice.poNumber
+  const exceedsCap = invoice.statedTotal > payoutThreshold
+  const approveBlocked = qtyStillAbstained || taxStillOpen || isConflict
+
+  // Keyboard shortcut handler passed from App
+  useEffect(() => {
+    if (!triggerAction) return
+    if (triggerAction.type === 'close') {
+      setModalMode(null)
+      setEditingField(null)
+      return
+    }
+    if (slowSimActive || isTerminal) return
+    if (triggerAction.type === 'hold') {
+      setModalMode('hold')
+      return
+    }
+    if (triggerAction.type === 'approve') {
+      if (approveBlocked) {
+        setShakeApprove(true)
+        setBlockedHint(
+          qtyStillAbstained
+            ? 'Blocked: enter verified Line 3 qty first.'
+            : taxStillOpen
+              ? 'Blocked: resolve +$72.00 Local Tax discrepancy.'
+              : 'Blocked: conflict requires Hold or Finance Head Override.',
+        )
+        window.setTimeout(() => setShakeApprove(false), 320)
+        return
+      }
+      if (isMissingPo) {
+        setModalMode('non_po_approve')
+      } else if (exceedsCap) {
+        setModalMode('high_stakes_approve')
+      } else {
+        onResolve(invoice.id, 'approve', 'Verified cleanly', 'Approved via keyboard shortcut (A).')
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [triggerAction?.nonce])
+
+  if (slowSimActive) {
+    const timedOut = elapsedMs >= 8000
+    const headersReady = elapsedMs >= 1200
     return (
-      <div className="w-[430px] shrink-0 bg-white flex flex-col overflow-hidden">
-        <div className="p-5 border-b border-[#E4E7EC] bg-[#FFFBEB]">
-          <div className="flex items-center gap-2 text-[12px] font-semibold text-[#B45309]">
-            <Clock className="w-4 h-4" />
-            <span>Slow extraction fallback (&gt; 8s elapsed)</span>
+      <div className="w-[390px] xl:w-[440px] shrink-0 bg-white flex flex-col overflow-hidden">
+        <div className="px-4 py-3 border-b border-[#E5E7EB] bg-[#F7F8F9] flex items-center justify-between">
+          <div className="flex items-center gap-2 text-[12px] font-semibold text-[#111827]">
+            <Clock className="w-3.5 h-3.5 text-[#B45309]" />
+            <span>Progressive Extraction (Row 5)</span>
           </div>
-          <p className="text-[12px] text-[#92400E] mt-1.5 leading-relaxed">
-            Still reading this scan (taking longer than usual). Keep waiting, or fill the 4 key fields manually to finish now.
-          </p>
+          <span
+            className={`num text-[11px] font-semibold px-1.5 py-0.5 rounded-[3px] border ${
+              timedOut
+                ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#B45309]'
+                : 'bg-white border-[#E5E7EB] text-[#111827]'
+            }`}
+          >
+            {(elapsedMs / 1000).toFixed(1)}s
+          </span>
         </div>
 
-        <div className="p-5 space-y-3 flex-1 overflow-y-auto">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-[#4B5563]">
-            Quick manual fallback (Failure Matrix #5)
-          </div>
-          {[
-            { key: 'vendor', label: 'Vendor name', val: manualFallbackForm.vendor },
-            { key: 'invNo', label: 'Invoice #', val: manualFallbackForm.invNo },
-            { key: 'dueDate', label: 'Due date', val: manualFallbackForm.dueDate },
-            { key: 'total', label: 'Total amount ($)', val: manualFallbackForm.total, placeholder: 'Enter from PDF on left' },
-          ].map((f) => (
-            <div key={f.key}>
-              <label className="block text-[11px] font-medium text-[#4B5563] mb-1">
-                {f.label}
-              </label>
-              <input
-                type="text"
-                value={f.val}
-                placeholder={f.placeholder}
-                onChange={(e) =>
-                  setManualFallbackForm((prev) => ({ ...prev, [f.key]: e.target.value }))
-                }
-                className="num w-full px-3 py-1.5 text-[13px] border border-[#D1D5DB] rounded-[5px] focus:outline-none focus:border-[#111827]"
-              />
+        <div className="p-4 flex-1 overflow-y-auto space-y-3.5 text-[12px]">
+          <div className="border border-[#E5E7EB] rounded-[4px] divide-y divide-[#E5E7EB] text-[11px]">
+            <div className="px-3 py-2 flex items-center justify-between">
+              <span className="text-[#111827] font-medium">Left invoice PDF rendered</span>
+              <span className="num text-[#15803D]">0ms</span>
             </div>
-          ))}
+            <div className="px-3 py-2 flex items-center justify-between">
+              <span className="text-[#111827] font-medium">Deterministic header checks</span>
+              <span className="num text-[#15803D]">{headersReady ? '1.2s' : 'pending'}</span>
+            </div>
+            <div className="px-3 py-2 flex items-center justify-between">
+              <span className="text-[#111827] font-medium">Deep line-item OCR</span>
+              <span className={`num ${timedOut ? 'text-[#B45309] font-semibold' : 'text-[#6B7280]'}`}>
+                {timedOut ? '>8.0s delayed' : 'running…'}
+              </span>
+            </div>
+          </div>
+
+          {timedOut && (
+            <div className="border border-[#FDE68A] bg-[#FFFBEB] rounded-[4px] p-3 space-y-2.5">
+              <p className="text-[11px] text-[#92400E] leading-snug">
+                Deep line-item extraction is taking longer than usual (&gt;8s). You can enter the 3 required totals manually now or keep reviewing the next bill.
+              </p>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowManual3Field(true)}
+                  className="bg-[#111827] hover:bg-[#1F2937] text-white text-[11px] font-medium px-2.5 py-1.5 rounded-[3px] cursor-pointer"
+                >
+                  Manual 3-Field Entry
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onLogTimeout(invoice, 'skip_next', elapsedMs)
+                    onSkipToNext()
+                  }}
+                  className="bg-white border border-[#D1D5DB] text-[#374151] hover:text-[#111827] text-[11px] font-medium px-2.5 py-1.5 rounded-[3px] cursor-pointer"
+                >
+                  Skip to Next Bill
+                </button>
+              </div>
+            </div>
+          )}
+
+          {showManual3Field && (
+            <div className="border border-[#E5E7EB] rounded-[4px] p-3 space-y-2.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-[#6B7280]">
+                Manual 3-Field Override
+              </div>
+              {(['subtotal', 'tax', 'total'] as const).map((k) => (
+                <div key={k} className="flex items-center justify-between gap-3">
+                  <label className="text-[11px] capitalize text-[#374151]">{k} ($)</label>
+                  <input
+                    type="text"
+                    value={manualTotals[k]}
+                    placeholder="0.00"
+                    onChange={(e) =>
+                      setManualTotals((p) => ({ ...p, [k]: e.target.value }))
+                    }
+                    className="num w-32 px-2 py-1 text-[12px] border border-[#D1D5DB] rounded-[3px] focus:outline-none focus:border-[#111827]"
+                  />
+                </div>
+              ))}
+              <button
+                type="button"
+                onClick={() => {
+                  onLogTimeout(invoice, 'manual_entry', elapsedMs)
+                  onExitSlowSim()
+                }}
+                className="w-full bg-[#15803D] text-white text-[11px] font-medium py-1.5 rounded-[3px] cursor-pointer"
+              >
+                Save Manual Totals &amp; Resume
+              </button>
+            </div>
+          )}
         </div>
 
-        <div className="p-4 border-t border-[#E4E7EC] bg-[#F8F9FA] flex items-center justify-between gap-2">
+        <div className="px-4 py-2.5 border-t border-[#E5E7EB] bg-[#F7F8F9] flex justify-end">
           <button
             type="button"
-            onClick={onExitSlowFallback}
-            className="text-[12px] font-medium text-[#4B5563] hover:text-[#111827] underline cursor-pointer"
+            onClick={onExitSlowSim}
+            className="text-[11px] font-medium text-[#6B7280] hover:text-[#111827] underline cursor-pointer"
           >
-            Return to parsed view
-          </button>
-          <button
-            type="button"
-            onClick={onExitSlowFallback}
-            className="bg-[#111827] hover:bg-[#1F2937] text-white text-[12px] font-medium px-3.5 py-2 rounded-[5px] cursor-pointer"
-          >
-            Resume Automated Check
+            Exit &gt;8s simulation
           </button>
         </div>
       </div>
     )
   }
 
-  const isTerminal = ['approved', 'held', 'rejected'].includes(invoice.status)
-  const hasUncertainTax = invoice.fields.tax.uncertain
-  const hasConflict = invoice.status === 'conflict'
-  const isMissingPo = invoice.scenario === 'missing_po' && !invoice.poNumber
-  const exceedsThreshold = !hasUncertainTax && invoice.total > payoutThreshold
-
-  const statusTone =
+  // Banner semantic styling
+  const banner =
     invoice.status === 'approved'
-      ? {
-          bg: 'bg-[#F0FDF4] border-[#BBF7D0]',
-          text: 'text-[#15803D]',
-          icon: CheckCircle2,
-        }
-      : invoice.status === 'conflict' || invoice.status === 'rejected'
-        ? {
-            bg: 'bg-[#FEF2F2] border-[#FECACA]',
-            text: 'text-[#B91C1C]',
-            icon: XCircle,
-          }
-        : hasUncertainTax || isMissingPo || exceedsThreshold || invoice.status === 'held'
-          ? {
-              bg: 'bg-[#FFFBEB] border-[#FDE68A]',
-              text: 'text-[#B45309]',
-              icon: exceedsThreshold && !hasUncertainTax && !isMissingPo ? ShieldAlert : AlertTriangle,
-            }
-          : {
-              bg: 'bg-[#F0FDF4] border-[#BBF7D0]',
-              text: 'text-[#15803D]',
-              icon: CheckCircle2,
-            }
+      ? { cls: 'bg-[#F0FDF4] border-[#BBF7D0]', text: 'text-[#15803D]', Icon: CheckCircle2 }
+      : invoice.status === 'conflict' || invoice.status === 'rejected' || qtyStillAbstained || taxStillOpen
+        ? { cls: 'bg-[#FEF2F2] border-[#FECACA]', text: 'text-[#B91C1C]', Icon: XCircle }
+        : isMissingPo || exceedsCap || invoice.status === 'held'
+          ? { cls: 'bg-[#FFFBEB] border-[#FDE68A]', text: 'text-[#B45309]', Icon: AlertTriangle }
+          : { cls: 'bg-[#F0FDF4] border-[#BBF7D0]', text: 'text-[#15803D]', Icon: CheckCircle2 }
 
-  const StatusIcon = statusTone.icon
+  const BannerIcon = banner.Icon
 
-  const startEdit = (key: FieldKey) => {
-    setEditingField(key)
-    setDraftValue(invoice.fields[key].value)
-    setDraftReason('OCR misread')
-  }
+  const dynamicHeadline =
+    !isTerminal && exceedsCap && !qtyStillAbstained && !taxStillOpen && !isConflict && !isMissingPo
+      ? 'Policy Gate — Manual Sign-Off Required'
+      : invoice.statusHeadline
 
-  const saveEdit = (key: FieldKey) => {
-    if (!draftValue.trim()) return
-    onUpdateField(invoice.id, key, draftValue, draftReason)
+  const dynamicMicrocopy =
+    !isTerminal && exceedsCap && !qtyStillAbstained && !taxStillOpen && !isConflict && !isMissingPo
+      ? `High-value payout (${formatMoney(invoice.statedTotal)} exceeds your ${formatMoney(payoutThreshold)} cap). All 4 checks passed, but payouts over ${formatMoney(payoutThreshold)} always require manual sign-off.`
+      : invoice.statusMicrocopy
+
+  const saveInlineEdit = (key: FieldKey) => {
+    if (!draftVal.trim()) return
+    onUpdateField(invoice.id, key, draftVal, draftReason)
     setEditingField(null)
   }
 
-  const confirmBlurTax = () => {
-    const cleaned = blurTaxInput.replace(/[^0-9.]/g, '')
-    if (!cleaned || Number.isNaN(Number(cleaned))) return
+  const submitAbstainedQty = () => {
+    if (!qtyInput.trim()) return
     onUpdateField(
       invoice.id,
-      'tax',
-      Number(cleaned).toFixed(2),
-      'Verified against scan',
-      'Confirmed smudged tax line against zoomed receipt.',
+      'line3Qty',
+      qtyInput.trim(),
+      'OCR misread',
+      'Confirmed Line 3 quantity against physical receiving log / scan.',
     )
-    setBlurTaxInput('')
+    setQtyInput('')
+    setBlockedHint(null)
   }
 
-  const submitPoLink = () => {
-    if (!poLinkInput.trim()) return
-    onUpdateField(
-      invoice.id,
-      'poNumber',
-      poLinkInput.trim(),
-      'Wrong PO',
-      'Manually linked PO for missing-PO invoice.',
-    )
-    setPoLinkInput('')
-  }
-
-  const handlePrimaryApprove = () => {
-    if (hasConflict) {
-      setModalMode('override_approve')
+  const handlePrimaryClick = () => {
+    if (isConflict) {
+      setModalMode('hold')
+      return
+    }
+    if (approveBlocked) {
+      setShakeApprove(true)
+      setBlockedHint(
+        qtyStillAbstained
+          ? 'Enter verified Line 3 quantity above to unlock.'
+          : 'Resolve the +$72.00 Local Tax discrepancy above.',
+      )
+      window.setTimeout(() => setShakeApprove(false), 320)
       return
     }
     if (isMissingPo) {
       setModalMode('non_po_approve')
       return
     }
-    if (exceedsThreshold) {
+    if (exceedsCap) {
       setModalMode('high_stakes_approve')
       return
     }
-    onResolve(invoice.id, 'approve', 'Verified against scan', '3/3 deterministic checks passed.')
+    onResolve(invoice.id, 'approve', 'Verified cleanly', '4/4 deterministic checks passed.')
   }
 
   return (
-    <div className="w-[440px] shrink-0 bg-white flex flex-col overflow-hidden">
-      {/* Status Banner (replaces abstract % badge!) */}
-      <div className={`px-5 py-3.5 border-b ${statusTone.bg}`}>
+    <div className="w-[390px] xl:w-[440px] shrink-0 bg-white flex flex-col overflow-hidden">
+      {/* Status Banner */}
+      <div className={`px-4 py-3 border-b ${banner.cls}`}>
         <div className="flex items-start justify-between gap-2">
-          <div className={`flex items-center gap-1.5 text-[13px] font-semibold ${statusTone.text}`}>
-            <StatusIcon className="w-4 h-4 shrink-0" />
-            <span>
-              {exceedsThreshold && !isTerminal && !hasConflict && !hasUncertainTax && !isMissingPo
-                ? `Verified — Sign-off required (> ${formatMoney(payoutThreshold)})`
-                : invoice.statusHeadline}
-            </span>
+          <div className={`flex items-center gap-1.5 text-[12px] font-semibold ${banner.text}`}>
+            <BannerIcon className="w-3.5 h-3.5 shrink-0" />
+            <span>{dynamicHeadline}</span>
           </div>
           {isTerminal && (
             <button
               type="button"
-              onClick={onOpenAuditLog}
-              className="text-[11px] font-medium underline text-[#111827] shrink-0 cursor-pointer"
+              onClick={onOpenAudit}
+              className="text-[10px] font-medium underline text-[#111827] cursor-pointer shrink-0"
             >
-              View log
+              Audit log
             </button>
           )}
         </div>
-        <p className="text-[12px] text-[#374151] mt-1 leading-snug">
-          {exceedsThreshold && !isTerminal && !hasConflict && !hasUncertainTax && !isMissingPo
-            ? `Irreversible payout > ${formatMoney(payoutThreshold)} threshold. All 3 checks passed, but manual sign-off is required before queueing payment.`
-            : invoice.statusSummary}
-        </p>
+        <p className="text-[11px] text-[#374151] mt-1 leading-snug">{dynamicMicrocopy}</p>
       </div>
 
-      {/* Scrollable body */}
-      <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
-        {/* Conflict Diff Card */}
-        {invoice.conflict && !isTerminal && (
-          <ConflictDiffCard conflict={invoice.conflict} />
-        )}
+      {/* Scrollable Inspection Body */}
+      <div className="flex-1 overflow-y-auto px-4 py-3.5 space-y-4">
+        {/* Signature Feature #1: Deterministic vs Probabilistic Pipeline Trace */}
+        <PipelineTraceDrawer pipeline={invoice.pipeline} />
 
-        {/* Low-confidence scan inline input gate */}
-        {hasUncertainTax && !isTerminal && (
-          <div className="border border-[#FDE68A] bg-[#FFFBEB] rounded-[6px] p-3.5 space-y-2.5">
-            <div className="text-[12px] font-semibold text-[#B45309]">
-              Unreadable field — human confirmation required
+        {/* Task 1 (APX-2026-0842): Abstained Line 3 Qty Input Gate */}
+        {qtyStillAbstained && !isTerminal && (
+          <div className="border border-[#FDE68A] bg-[#FFFBEB] rounded-[4px] p-3 space-y-2">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-semibold text-[#B45309]">
+                Line 3 Qty — OCR Abstained
+              </span>
+              <span className="num text-[10px] text-[#92400E]">conf 0.41 &lt; 0.85</span>
             </div>
-            <p className="text-[12px] text-[#92400E] leading-snug">
-              Couldn't read tax line cleanly — verify against scan before approving. Left blank rather than guessed.
-            </p>
-            <div className="flex items-center gap-2">
-              <div className="relative flex-1">
-                <span className="num absolute left-2.5 top-1/2 -translate-y-1/2 text-[12px] text-[#4B5563]">
-                  $
-                </span>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  value={blurTaxInput}
-                  onChange={(e) => setBlurTaxInput(e.target.value)}
-                  placeholder="Enter tax (scan shows 63.60)"
-                  className="num w-full pl-6 pr-2.5 py-1.5 text-[13px] bg-white border border-[#D97706] rounded-[5px] text-[#111827] focus:outline-none focus:ring-1 focus:ring-[#B45309]"
-                />
-              </div>
-              <button
-                type="button"
-                onClick={confirmBlurTax}
-                disabled={!blurTaxInput.trim()}
-                className="bg-[#111827] hover:bg-[#1F2937] disabled:opacity-40 text-white text-[12px] font-medium px-3 py-1.5 rounded-[5px] cursor-pointer shrink-0"
-              >
-                Confirm Tax
-              </button>
-            </div>
-            <button
-              type="button"
-              onClick={() => setBlurTaxInput('63.60')}
-              className="text-[11px] font-medium text-[#92400E] underline underline-offset-2 cursor-pointer"
-            >
-              Fill value from scan zoom ($63.60)
-            </button>
-          </div>
-        )}
-
-        {/* Missing PO fallback */}
-        {isMissingPo && !isTerminal && (
-          <div className="border border-[#FDE68A] bg-[#FFFBEB] rounded-[6px] p-3.5 space-y-2.5">
-            <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#B45309]">
-              <Link2 className="w-3.5 h-3.5" />
-              <span>Missing PO — Fallback mode</span>
-            </div>
-            <p className="text-[12px] text-[#92400E] leading-snug">
-              {invoice.missingPoNote}
+            <p className="text-[11px] text-[#92400E] leading-snug">
+              Couldn't read this field cleanly on the scan. Check the highlighted area and enter the value to continue.
             </p>
             <div className="flex items-center gap-2">
               <input
                 type="text"
-                value={poLinkInput}
-                onChange={(e) => setPoLinkInput(e.target.value)}
-                placeholder="e.g., PO #4952"
-                className="num flex-1 px-2.5 py-1.5 text-[12px] bg-white border border-[#D1D5DB] rounded-[5px] text-[#111827] focus:outline-none focus:border-[#111827]"
+                inputMode="numeric"
+                value={qtyInput}
+                onChange={(e) => setQtyInput(e.target.value)}
+                placeholder="Enter verified boxes (blank — no guess)"
+                className="num flex-1 px-2.5 py-1.5 text-[12px] bg-white border border-[#D97706] rounded-[3px] focus:outline-none focus:border-[#B45309]"
               />
               <button
                 type="button"
-                onClick={submitPoLink}
-                disabled={!poLinkInput.trim()}
-                className="bg-[#111827] hover:bg-[#1F2937] disabled:opacity-40 text-white text-[12px] font-medium px-3 py-1.5 rounded-[5px] cursor-pointer"
+                disabled={!qtyInput.trim()}
+                onClick={submitAbstainedQty}
+                className="bg-[#111827] hover:bg-[#1F2937] disabled:opacity-40 text-white text-[11px] font-medium px-3 py-1.5 rounded-[3px] cursor-pointer shrink-0"
+              >
+                Confirm Qty
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Task 1 (APX-2026-0842): $72 Local Tax Error Resolution */}
+        {taxStillOpen && !isTerminal && (
+          <div className="border border-[#FECACA] bg-[#FEF2F2] rounded-[4px] p-3 space-y-2">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-semibold text-[#B91C1C]">
+                Local Tax Overcharge (+$72.00)
+              </span>
+              <span className="num text-[10px] text-[#B91C1C]">$180 vs $108</span>
+            </div>
+            <p className="text-[11px] text-[#7F1D1D] leading-snug">
+              State Tax (9%) matches at $108.00, but Local Tax (9%) is billed at $180.00 instead of $108.00. Expected total: <span className="num font-semibold">$1,416.00</span>.
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateField(
+                    invoice.id,
+                    'localTax',
+                    '108.00',
+                    'OCR misread',
+                    'Corrected Local Tax from $180.00 to 9% = $108.00 ($1,416.00 total).',
+                  )
+                }
+                className="bg-[#111827] hover:bg-[#1F2937] text-white text-[11px] font-medium px-2.5 py-1 rounded-[3px] cursor-pointer"
+              >
+                Adjust to $108.00
+              </button>
+              <button
+                type="button"
+                onClick={() => setModalMode('hold')}
+                className="bg-white border border-[#FECACA] text-[#B91C1C] text-[11px] font-medium px-2.5 py-1 rounded-[3px] cursor-pointer"
+              >
+                Hold for Corrected Bill
+              </button>
+              <button
+                type="button"
+                onClick={() => setModalMode('override_tax')}
+                className="bg-white border border-[#D1D5DB] text-[#374151] text-[11px] font-medium px-2.5 py-1 rounded-[3px] cursor-pointer"
+              >
+                Override
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Task 2 (NSF-9914): Multi-Source Structured Conflict Diff */}
+        {invoice.conflictRows && invoice.conflictSummary && !isTerminal && (
+          <ConflictDiffCard
+            rows={invoice.conflictRows}
+            arithmeticRemainderNote={invoice.conflictSummary.arithmeticRemainderNote}
+          />
+        )}
+
+        {/* Stretch Row 6 (VLT-2026-0091): Missing PO 1-click dropdown */}
+        {isMissingPo && !isTerminal && (
+          <div className="border border-[#FDE68A] bg-[#FFFBEB] rounded-[4px] p-3 space-y-2">
+            <div className="text-[11px] font-semibold text-[#B45309]">
+              Link Existing PO or Approve Non-PO
+            </div>
+            <p className="text-[11px] text-[#92400E] leading-snug">
+              {invoice.missingPoNote}
+            </p>
+            <div className="flex items-center gap-2">
+              <select
+                value={selectedPoLink}
+                onChange={(e) => setSelectedPoLink(e.target.value)}
+                className="num flex-1 text-[11px] px-2 py-1.5 bg-white border border-[#D1D5DB] rounded-[3px] focus:outline-none focus:border-[#111827]"
+              >
+                {(invoice.availablePos ?? []).map((po) => (
+                  <option key={po} value={po}>
+                    {po}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateField(
+                    invoice.id,
+                    'poNumber',
+                    selectedPoLink,
+                    'Wrong PO',
+                    `Linked ${selectedPoLink} via 1-click PO dropdown.`,
+                  )
+                }
+                className="bg-[#111827] text-white text-[11px] font-medium px-2.5 py-1.5 rounded-[3px] cursor-pointer shrink-0"
               >
                 Link PO
               </button>
@@ -343,47 +499,61 @@ export function InspectionPanel({
 
         {/* Verification Checks */}
         <div>
-          <div className="text-[10px] font-semibold uppercase tracking-wider text-[#6B7280] mb-2">
-            Deterministic Checks
+          <div className="flex items-center justify-between mb-1.5">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-[#6B7280]">
+              Verification Checks
+            </span>
+            <span className="num text-[10px] text-[#6B7280]">
+              {invoice.checks.filter((c) => c.status === 'pass').length}/{invoice.checks.length} pass
+            </span>
           </div>
-          <div className="border border-[#E4E7EC] rounded-[6px] divide-y divide-[#E4E7EC]">
+          <div className="border border-[#E5E7EB] rounded-[4px] divide-y divide-[#E5E7EB]">
             {invoice.checks.map((check) => {
-              const icon =
-                check.status === 'pass' ? (
-                  <CheckCircle2 className="w-3.5 h-3.5 text-[#15803D] shrink-0" />
-                ) : check.status === 'fail' ? (
-                  <XCircle className="w-3.5 h-3.5 text-[#B91C1C] shrink-0" />
-                ) : check.status === 'warn' ? (
-                  <AlertTriangle className="w-3.5 h-3.5 text-[#B45309] shrink-0" />
-                ) : (
-                  <MinusCircle className="w-3.5 h-3.5 text-[#6B7280] shrink-0" />
-                )
+              const Icon =
+                check.status === 'pass'
+                  ? CheckCircle2
+                  : check.status === 'fail'
+                    ? XCircle
+                    : check.status === 'warn'
+                      ? AlertTriangle
+                      : MinusCircle
+              const cls =
+                check.status === 'pass'
+                  ? 'text-[#15803D]'
+                  : check.status === 'fail'
+                    ? 'text-[#B91C1C]'
+                    : check.status === 'warn'
+                      ? 'text-[#B45309]'
+                      : 'text-[#6B7280]'
               return (
-                <div key={check.id} className="px-3 py-2 flex items-start gap-2.5">
-                  <div className="mt-0.5">{icon}</div>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[12px] font-medium text-[#111827]">{check.label}</div>
-                    <div className="num text-[11px] text-[#4B5563] mt-0.5">{check.detail}</div>
+                <div key={check.id} className="px-3 py-2 flex items-start justify-between gap-2">
+                  <div className="flex items-start gap-2 min-w-0">
+                    <Icon className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${cls}`} />
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-medium text-[#111827]">{check.label}</div>
+                      <div className="num text-[10px] text-[#6B7280] mt-0.5">{check.detail}</div>
+                    </div>
                   </div>
+                  <span className="num text-[9px] text-[#9CA3AF] shrink-0 mt-0.5">
+                    {check.latencyMs}ms
+                  </span>
                 </div>
               )
             })}
           </div>
         </div>
 
-        {/* Extracted Fields with Bounding Box Sync */}
+        {/* Extracted Fields */}
         <div>
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-[#6B7280]">
-              Extracted Fields (Click to highlight)
-            </span>
-            <span className="text-[10px] text-[#6B7280]">Hover previews box</span>
+          <div className="text-[10px] font-semibold uppercase tracking-wider text-[#6B7280] mb-1.5">
+            Extracted Fields (Click to highlight region)
           </div>
-
-          <div className="border border-[#E4E7EC] rounded-[6px] divide-y divide-[#E4E7EC]">
-            {ORDERED_FIELDS.map((key) => {
-              const field = invoice.fields[key]
-              const isMoney = key === 'subtotal' || key === 'tax' || key === 'total'
+          <div className="border border-[#E5E7EB] rounded-[4px] divide-y divide-[#E5E7EB]">
+            {ORDERED_KEYS.map((key) => {
+              const f = invoice.fields[key]
+              if (!f) return null
+              const isMoney =
+                key === 'subtotal' || key === 'stateTax' || key === 'localTax' || key === 'total'
               const isActive = activeField === key
               const isEditing = editingField === key
 
@@ -394,39 +564,43 @@ export function InspectionPanel({
                   onMouseLeave={() => {
                     if (!isEditing) onSelectField(null)
                   }}
-                  onClick={() => onSelectField(key)}
-                  className={`px-3 py-2.5 transition-colors cursor-pointer ${
+                  onClick={() => {
+                    onSelectField(key)
+                    onInspectField(invoice, key)
+                  }}
+                  className={`px-3 py-2 cursor-pointer transition-colors ${
                     isActive
                       ? 'bg-[#F3F4F6]'
-                      : field.uncertain
-                        ? 'bg-[#FFFBEB]/60 hover:bg-[#FFFBEB]'
-                        : 'bg-white hover:bg-[#F8F9FA]'
+                      : f.abstained
+                        ? 'bg-[#FFFBEB]/60'
+                        : 'bg-white hover:bg-[#F7F8F9]'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-medium text-[#4B5563] flex items-center gap-1.5">
-                      <span>{field.label}</span>
-                      {field.edited && (
-                        <span className="text-[9px] font-semibold uppercase px-1 py-0.5 rounded-[3px] bg-[#E5E7EB] text-[#111827]">
-                          Edited
+                    <span className="text-[10px] font-medium text-[#6B7280] flex items-center gap-1.5">
+                      <span>{f.label}</span>
+                      {f.edited && (
+                        <span className="num text-[9px] px-1 bg-[#E5E7EB] text-[#111827] rounded-[2px]">
+                          EDITED
                         </span>
                       )}
-                      {field.uncertain && (
-                        <span className="text-[9px] font-semibold uppercase px-1 py-0.5 rounded-[3px] bg-[#FEF3C7] text-[#B45309]">
-                          Verify
+                      {f.abstained && (
+                        <span className="num text-[9px] px-1 bg-[#FEF3C7] text-[#B45309] rounded-[2px]">
+                          ABSTAINED
                         </span>
                       )}
                     </span>
-
                     {!isEditing && !isTerminal && (
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation()
-                          startEdit(key)
+                          setEditingField(key)
+                          setDraftVal(f.value)
+                          setDraftReason('OCR misread')
                         }}
-                        className="text-[#6B7280] hover:text-[#111827] p-0.5 rounded cursor-pointer"
-                        title={`Edit ${field.label}`}
+                        className="text-[#9CA3AF] hover:text-[#111827] cursor-pointer"
+                        title={`Edit ${f.label}`}
                       >
                         <Pencil className="w-3 h-3" />
                       </button>
@@ -436,65 +610,63 @@ export function InspectionPanel({
                   {!isEditing ? (
                     <div className="flex items-baseline justify-between gap-2 mt-0.5">
                       <span
-                        className={`text-[13px] ${
-                          isMoney || key === 'invoiceNumber' || key === 'poNumber'
-                            ? 'num font-medium'
-                            : 'font-medium'
-                        } ${field.uncertain ? 'text-[#B45309] italic' : 'text-[#111827]'}`}
+                        className={`num text-[12px] font-medium ${
+                          f.abstained || f.uncertain ? 'text-[#B45309] italic' : 'text-[#111827]'
+                        }`}
                       >
-                        {field.value
-                          ? isMoney && !Number.isNaN(Number(field.value))
-                            ? formatMoney(Number(field.value))
-                            : field.value
-                          : 'Left blank — enter manually'}
+                        {f.value
+                          ? isMoney && !Number.isNaN(Number(f.value))
+                            ? formatMoney(Number(f.value))
+                            : f.value
+                          : 'Blank — verify scan'}
                       </span>
-                      <span className="text-[10px] text-[#6B7280] shrink-0">
-                        {field.citation}
+                      <span className="num text-[9px] text-[#9CA3AF] shrink-0">
+                        {f.regionTag.split('·')[0].trim()}
                       </span>
                     </div>
                   ) : (
-                    <div
-                      className="mt-2 space-y-2"
-                      onClick={(e) => e.stopPropagation()}
-                    >
+                    <div className="mt-1.5 space-y-1.5" onClick={(e) => e.stopPropagation()}>
                       <input
                         type="text"
                         autoFocus
-                        value={draftValue}
-                        onChange={(e) => setDraftValue(e.target.value)}
-                        className="num w-full px-2.5 py-1 text-[12px] bg-white border border-[#111827] rounded-[4px] focus:outline-none"
+                        value={draftVal}
+                        onChange={(e) => setDraftVal(e.target.value)}
+                        className="num w-full px-2 py-1 text-[11px] bg-white border border-[#111827] rounded-[3px] focus:outline-none"
                       />
+                      <div className="text-[10px] text-[#6B7280]">
+                        Updating field value. Pick a quick reason for the audit log:
+                      </div>
                       <div className="flex flex-wrap gap-1">
-                        {REASON_CHIPS.map((chip) => (
+                        {REASON_CODES.map((code) => (
                           <button
-                            key={chip}
+                            key={code}
                             type="button"
-                            onClick={() => setDraftReason(chip)}
-                            className={`text-[10px] px-1.5 py-0.5 rounded-[3px] border cursor-pointer ${
-                              draftReason === chip
+                            onClick={() => setDraftReason(code)}
+                            className={`text-[10px] px-1.5 py-0.5 rounded-[2px] border cursor-pointer ${
+                              draftReason === code
                                 ? 'bg-[#111827] text-white border-[#111827]'
-                                : 'bg-white text-[#4B5563] border-[#D1D5DB]'
+                                : 'bg-white text-[#6B7280] border-[#D1D5DB]'
                             }`}
                           >
-                            {chip}
+                            {code}
                           </button>
                         ))}
                       </div>
-                      <div className="flex items-center justify-end gap-1.5">
+                      <div className="flex justify-end gap-1">
                         <button
                           type="button"
                           onClick={() => setEditingField(null)}
-                          className="p-1 text-[#4B5563] hover:text-[#111827] border border-[#D1D5DB] rounded-[4px] bg-white cursor-pointer"
+                          className="p-1 border border-[#D1D5DB] rounded-[3px] bg-white text-[#6B7280] cursor-pointer"
                         >
                           <X className="w-3 h-3" />
                         </button>
                         <button
                           type="button"
-                          onClick={() => saveEdit(key)}
-                          className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-[#111827] text-white rounded-[4px] cursor-pointer"
+                          onClick={() => saveInlineEdit(key)}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#111827] text-white text-[10px] font-medium rounded-[3px] cursor-pointer"
                         >
                           <Check className="w-3 h-3" />
-                          <span>Save &amp; Log</span>
+                          <span>Save</span>
                         </button>
                       </div>
                     </div>
@@ -507,84 +679,97 @@ export function InspectionPanel({
       </div>
 
       {/* Action Footer */}
-      <div className="px-5 py-3.5 bg-[#F8F9FA] border-t border-[#E4E7EC]">
+      <div className="px-4 py-3 border-t border-[#E5E7EB] bg-[#F7F8F9] space-y-2">
+        {blockedHint && (
+          <div className="text-[10px] text-[#B91C1C] font-medium">{blockedHint}</div>
+        )}
+
         {isTerminal ? (
-          <div className="flex items-center justify-between text-[12px]">
+          <div className="flex items-center justify-between text-[11px]">
             <div>
               <div className="font-semibold text-[#111827] capitalize">
-                Status: {invoice.status}
+                {invoice.status}
               </div>
-              <div className="text-[11px] text-[#4B5563]">
-                {invoice.lastActor ?? 'Maya Patel (Ops Mgr)'}
-                {invoice.lastReason ? ` · ${invoice.lastReason}` : ''}
+              <div className="num text-[10px] text-[#6B7280]">
+                {invoice.lastActor ?? 'pipeline'}
               </div>
             </div>
             <button
               type="button"
-              onClick={onOpenAuditLog}
-              className="text-[12px] font-medium px-3 py-1.5 rounded-[5px] border border-[#D1D5DB] bg-white text-[#111827] hover:bg-[#F3F4F6] cursor-pointer"
+              onClick={onOpenAudit}
+              className="text-[11px] font-medium px-2.5 py-1.5 rounded-[3px] border border-[#D1D5DB] bg-white text-[#111827] cursor-pointer"
             >
-              Inspect Audit Trail
+              Inspect Audit JSON
             </button>
           </div>
-        ) : hasConflict ? (
-          <div className="space-y-2">
+        ) : isConflict ? (
+          <div className="space-y-1.5">
             <button
               type="button"
-              onClick={() => setModalMode('override_approve')}
-              className="w-full bg-[#111827] hover:bg-[#1F2937] text-white text-[13px] font-medium py-2 rounded-[5px] transition-colors cursor-pointer"
+              onClick={() => setModalMode('hold')}
+              className="w-full bg-[#B45309] hover:bg-[#92400E] text-white text-[12px] font-medium py-2 rounded-[4px] cursor-pointer"
             >
-              Override &amp; Approve with Note
+              Hold &amp; Flag Vendor <kbd className="ml-1.5 bg-[#92400E] border-[#FDE68A]/40 text-white">H</kbd>
             </button>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
-                onClick={() => setModalMode('hold')}
-                className="bg-white hover:bg-[#FFFBEB] text-[#B45309] border border-[#FDE68A] text-[12px] font-medium py-1.5 rounded-[5px] transition-colors cursor-pointer"
+                onClick={() => setModalMode('override_conflict')}
+                className="bg-white hover:bg-[#F3F4F6] text-[#111827] border border-[#D1D5DB] text-[11px] font-medium py-1.5 rounded-[4px] cursor-pointer"
               >
-                Hold &amp; Flag Vendor
+                Override &amp; Approve
               </button>
               <button
                 type="button"
                 onClick={() => setModalMode('reject')}
-                className="bg-white hover:bg-[#FEF2F2] text-[#B91C1C] border border-[#FECACA] text-[12px] font-medium py-1.5 rounded-[5px] transition-colors cursor-pointer"
+                className="bg-white hover:bg-[#FEF2F2] text-[#B91C1C] border border-[#FECACA] text-[11px] font-medium py-1.5 rounded-[4px] cursor-pointer"
               >
                 Reject
               </button>
             </div>
           </div>
         ) : (
-          <div className="space-y-2">
+          <div className="space-y-1.5">
             <button
               type="button"
-              disabled={hasUncertainTax}
-              onClick={handlePrimaryApprove}
-              className={`w-full text-[13px] font-medium py-2 rounded-[5px] transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-                exceedsThreshold
-                  ? 'bg-[#111827] hover:bg-[#1F2937] text-white'
-                  : 'bg-[#15803D] hover:bg-[#166534] text-white'
+              onClick={handlePrimaryClick}
+              title={
+                approveBlocked
+                  ? 'Blocked until exceptions are resolved'
+                  : 'Approve & Queue Wire (Shortcut: A)'
+              }
+              className={`w-full text-[12px] font-medium py-2 rounded-[4px] cursor-pointer transition-colors ${
+                shakeApprove ? 'shake-once' : ''
+              } ${
+                approveBlocked
+                  ? 'bg-[#E5E7EB] text-[#6B7280] cursor-not-allowed'
+                  : exceedsCap
+                    ? 'bg-[#111827] hover:bg-[#1F2937] text-white'
+                    : 'bg-[#15803D] hover:bg-[#166534] text-white'
               }`}
             >
-              {hasUncertainTax
-                ? 'Blocked — Verify Tax Line First'
-                : isMissingPo
-                  ? 'Approve as Non-PO Expense'
-                  : exceedsThreshold
-                    ? `Sign Off & Queue ${formatMoney(invoice.total)}`
-                    : 'Approve & Queue Payment'}
+              {qtyStillAbstained
+                ? 'Blocked — Verify Line 3 Qty First'
+                : taxStillOpen
+                  ? 'Blocked — Resolve $72 Tax Error'
+                  : isMissingPo
+                    ? 'Approve as Non-PO Expense'
+                    : exceedsCap
+                      ? `Sign Off & Queue Wire (${formatMoney(invoice.statedTotal)})`
+                      : `Approve & Queue Wire`}
             </button>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
                 onClick={() => setModalMode('hold')}
-                className="bg-white hover:bg-[#F3F4F6] text-[#4B5563] border border-[#D1D5DB] text-[12px] font-medium py-1.5 rounded-[5px] transition-colors cursor-pointer"
+                className="bg-white hover:bg-[#F3F4F6] text-[#374151] border border-[#D1D5DB] text-[11px] font-medium py-1.5 rounded-[4px] cursor-pointer"
               >
-                Hold for Review
+                Hold &amp; Flag
               </button>
               <button
                 type="button"
                 onClick={() => setModalMode('reject')}
-                className="bg-white hover:bg-[#FEF2F2] text-[#B91C1C] border border-[#E4E7EC] text-[12px] font-medium py-1.5 rounded-[5px] transition-colors cursor-pointer"
+                className="bg-white hover:bg-[#FEF2F2] text-[#B91C1C] border border-[#E5E7EB] text-[11px] font-medium py-1.5 rounded-[4px] cursor-pointer"
               >
                 Reject
               </button>
@@ -600,10 +785,17 @@ export function InspectionPanel({
           payoutThreshold={payoutThreshold}
           onClose={() => setModalMode(null)}
           onConfirm={(reason, note) => {
-            if (modalMode === 'override_approve' || modalMode === 'non_po_approve') {
+            if (modalMode === 'override_tax') {
+              onUpdateField(invoice.id, 'localTax', '180.00', reason, note)
+            } else if (modalMode === 'override_conflict' || modalMode === 'non_po_approve') {
               onResolve(invoice.id, 'override_approve', reason, note)
             } else if (modalMode === 'high_stakes_approve') {
-              onResolve(invoice.id, 'approve', reason, note || `Manual sign-off above ${formatMoney(payoutThreshold)}`)
+              onResolve(
+                invoice.id,
+                'approve',
+                'Manual threshold sign-off',
+                note || `Verified bank ref ${invoice.vendorBankRef} & ${invoice.poNumber}`,
+              )
             } else if (modalMode === 'hold') {
               onResolve(invoice.id, 'hold', reason, note)
             } else {

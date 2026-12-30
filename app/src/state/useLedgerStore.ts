@@ -10,25 +10,24 @@ import {
   FieldKey,
   InvoiceRecord,
   LedgerState,
-  ReasonChip,
+  ReasonCode,
   VendorRule,
 } from '../types/ledger'
 
-const STORAGE_KEY = 'ledgercheck_demo_state_v1'
-const DEFAULT_ACTOR = 'Maya Patel (Ops Mgr)'
+const STORAGE_KEY = 'ledgercheck_ops_state_v2'
+const ACTOR = 'maya.patel@harborview.io'
 
 function createInitialState(): LedgerState {
   return {
     onboardingComplete: false,
     payoutThreshold: 1000,
     activeView: 'onboarding',
-    selectedInvoiceId: 'inv-clean-4821',
+    selectedInvoiceId: 'BRL-2026-3104',
     reviewerBarDismissed: false,
     invoices: structuredClone(INITIAL_INVOICES),
     auditLog: structuredClone(INITIAL_AUDIT_LOG),
     vendorRules: structuredClone(INITIAL_VENDOR_RULES),
-    sampleRunsCompleted: 0,
-    slowFallbackActive: false,
+    slowSimActive: false,
   }
 }
 
@@ -43,52 +42,51 @@ function loadState(): LedgerState {
     return {
       ...createInitialState(),
       ...parsed,
-      slowFallbackActive: false,
+      slowSimActive: false,
     }
   } catch {
     return createInitialState()
   }
 }
 
-function makeAuditId(): string {
-  return `aud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+function evtId(): string {
+  return `evt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`
 }
 
-export interface ToastNotice {
+export interface Notice {
   id: string
   title: string
   detail: string
-  tone: 'verified' | 'review' | 'conflict'
+  tone: 'verified' | 'warn' | 'blocked'
 }
 
 export function useLedgerStore() {
   const [state, setState] = useState<LedgerState>(() => loadState())
-  const [toast, setToast] = useState<ToastNotice | null>(null)
+  const [notice, setNotice] = useState<Notice | null>(null)
 
   useEffect(() => {
     try {
-      const toPersist: LedgerState = { ...state, slowFallbackActive: false }
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(toPersist))
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...state, slowSimActive: false }))
     } catch {
-      // Ignore storage quota errors in restricted environments
+      // ignore storage quota errors
     }
   }, [state])
 
-  const pushToast = useCallback((notice: Omit<ToastNotice, 'id'>) => {
+  const emitNotice = useCallback((n: Omit<Notice, 'id'>) => {
     const id = String(Date.now())
-    setToast({ ...notice, id })
+    setNotice({ ...n, id })
     window.setTimeout(() => {
-      setToast((curr) => (curr?.id === id ? null : curr))
+      setNotice((curr) => (curr?.id === id ? null : curr))
     }, 4500)
   }, [])
 
-  const clearToast = useCallback(() => setToast(null), [])
+  const clearNotice = useCallback(() => setNotice(null), [])
 
   const setActiveView = useCallback((view: LedgerState['activeView']) => {
     setState((prev) => ({
       ...prev,
       activeView: view,
-      slowFallbackActive: view === 'workspace' ? prev.slowFallbackActive : false,
+      slowSimActive: view === 'workspace' ? prev.slowSimActive : false,
     }))
   }, [])
 
@@ -97,7 +95,15 @@ export function useLedgerStore() {
       ...prev,
       selectedInvoiceId: invoiceId,
       activeView: 'workspace',
-      slowFallbackActive: false,
+      slowSimActive: false,
+    }))
+  }, [])
+
+  const setSlowSimActive = useCallback((active: boolean) => {
+    setState((prev) => ({
+      ...prev,
+      activeView: active ? 'workspace' : prev.activeView,
+      slowSimActive: active,
     }))
   }, [])
 
@@ -107,18 +113,24 @@ export function useLedgerStore() {
       setState((prev) => {
         if (prev.payoutThreshold === clean) return prev
         const entry: AuditEntry = {
-          id: makeAuditId(),
+          id: evtId(),
           timestamp: new Date().toISOString(),
-          actor: DEFAULT_ACTOR,
+          actor: ACTOR,
           invoiceId: 'workspace-policy',
           invoiceNumber: 'POLICY',
           vendorName: 'All Vendors',
           action: 'POLICY_UPDATED',
-          fieldChanged: 'Payout sign-off threshold',
+          fieldChanged: 'payout_threshold_usd',
           oldValue: formatMoney(prev.payoutThreshold),
           newValue: formatMoney(clean),
-          reasonTag: 'Workspace guard rail',
-          policyRule: 'RULE_HIGH_STAKES_THRESHOLD',
+          reasonCode: 'policy_config',
+          policyRule: 'GATE_PAYOUT_THRESHOLD',
+          telemetryPayload: {
+            event_name: 'payout_threshold_updated',
+            old_threshold_usd: prev.payoutThreshold,
+            new_threshold_usd: clean,
+            actor: ACTOR,
+          },
         }
         return {
           ...prev,
@@ -126,35 +138,40 @@ export function useLedgerStore() {
           auditLog: [entry, ...prev.auditLog],
         }
       })
-      pushToast({
-        title: `Guard rail updated to ${formatMoney(clean)}`,
-        detail: 'Invoices above this amount require explicit human sign-off.',
-        tone: 'review',
+      emitNotice({
+        title: `Payout gate updated to ${formatMoney(clean)}`,
+        detail: 'Invoices above this cap enforce manual sign-off.',
+        tone: 'warn',
       })
     },
-    [pushToast],
+    [emitNotice],
   )
 
   const completeOnboarding = useCallback(
     (invoiceId: string, threshold: number) => {
       const clean = Math.max(100, Math.round(threshold))
+      const now = new Date().toISOString()
       setState((prev) => {
-        const thresholdChanged = prev.payoutThreshold !== clean
-        const newAudit = [...prev.auditLog]
-        if (thresholdChanged) {
-          newAudit.unshift({
-            id: makeAuditId(),
-            timestamp: new Date().toISOString(),
-            actor: DEFAULT_ACTOR,
+        const logs = [...prev.auditLog]
+        if (prev.payoutThreshold !== clean) {
+          logs.unshift({
+            id: evtId(),
+            timestamp: now,
+            actor: ACTOR,
             invoiceId: 'workspace-policy',
             invoiceNumber: 'POLICY',
             vendorName: 'All Vendors',
             action: 'POLICY_UPDATED',
-            fieldChanged: 'Payout sign-off threshold',
+            fieldChanged: 'payout_threshold_usd',
             oldValue: formatMoney(prev.payoutThreshold),
             newValue: formatMoney(clean),
-            reasonTag: 'Day-1 setup',
-            policyRule: 'RULE_HIGH_STAKES_THRESHOLD',
+            reasonCode: 'day1_setup',
+            policyRule: 'GATE_PAYOUT_THRESHOLD',
+            telemetryPayload: {
+              event_name: 'onboarding_threshold_set',
+              new_threshold_usd: clean,
+              sample_invoice_id: invoiceId,
+            },
           })
         }
         return {
@@ -163,18 +180,17 @@ export function useLedgerStore() {
           payoutThreshold: clean,
           selectedInvoiceId: invoiceId,
           activeView: 'workspace',
-          sampleRunsCompleted: prev.sampleRunsCompleted + 1,
-          auditLog: newAudit,
-          slowFallbackActive: false,
+          auditLog: logs,
+          slowSimActive: false,
         }
       })
-      pushToast({
-        title: 'First invoice ready in < 30s',
-        detail: 'Click any field on the right to inspect its source box on the scan.',
+      emitNotice({
+        title: `Loaded ${invoiceId}`,
+        detail: 'Use J/K to triage queue, click any field to inspect its region.',
         tone: 'verified',
       })
     },
-    [pushToast],
+    [emitNotice],
   )
 
   const dismissReviewerBar = useCallback(() => {
@@ -185,203 +201,323 @@ export function useLedgerStore() {
     setState((prev) => ({ ...prev, reviewerBarDismissed: false }))
   }, [])
 
-  const setSlowFallback = useCallback((active: boolean) => {
-    setState((prev) => ({ ...prev, slowFallbackActive: active }))
+  const logCitationInspect = useCallback((invoice: InvoiceRecord, fieldKey: FieldKey) => {
+    const f = invoice.fields[fieldKey]
+    if (!f) return
+    setState((prev) => {
+      // Avoid spamming duplicate consecutive citation clicks on the same field
+      const latest = prev.auditLog[0]
+      if (
+        latest &&
+        latest.telemetryPayload.event_name === 'citation_bbox_clicked' &&
+        latest.invoiceId === invoice.id &&
+        latest.fieldChanged === fieldKey
+      ) {
+        return prev
+      }
+      return {
+        ...prev,
+        auditLog: [
+          {
+            id: evtId(),
+            timestamp: new Date().toISOString(),
+            actor: ACTOR,
+            invoiceId: invoice.id,
+            invoiceNumber: invoice.invoiceNumber,
+            vendorName: invoice.vendorName,
+            action: 'EDITED',
+            fieldChanged: fieldKey,
+            oldValue: 'uninspected',
+            newValue: f.regionTag,
+            reasonCode: 'citation_check',
+            policyRule: 'GROUNDED_SOURCE_PROOF',
+            telemetryPayload: {
+              event_name: 'citation_bbox_clicked',
+              invoice_id: invoice.id,
+              field_key: fieldKey,
+              region_tag: f.regionTag,
+              bbox_coords: f.coords,
+            },
+          },
+          ...prev.auditLog,
+        ],
+      }
+    })
   }, [])
 
-  const updateInvoiceField = useCallback(
-    (invoiceId: string, fieldKey: FieldKey, newValue: string, reason: ReasonChip, note?: string) => {
+  const logTimeoutFallback = useCallback(
+    (invoice: InvoiceRecord, resolution: 'manual_entry' | 'skip_next', elapsedMs: number) => {
       const now = new Date().toISOString()
-      let ruleQueuedText: string | null = null
+      setState((prev) => ({
+        ...prev,
+        auditLog: [
+          {
+            id: evtId(),
+            timestamp: now,
+            actor: ACTOR,
+            invoiceId: invoice.id,
+            invoiceNumber: invoice.invoiceNumber,
+            vendorName: invoice.vendorName,
+            action: 'EDITED',
+            fieldChanged: 'extraction_timeout',
+            oldValue: 'deep_ocr_pending',
+            newValue: resolution,
+            reasonCode: 'timeout_gt_8s',
+            policyRule: 'NON_BLOCKING_TIMEOUT_FALLBACK',
+            note: `OCR exceeded 8.0s (${(elapsedMs / 1000).toFixed(1)}s); user chose ${resolution}.`,
+            telemetryPayload: {
+              event_name: 'extraction_timeout_8s',
+              invoice_id: invoice.id,
+              elapsed_ms: elapsedMs,
+              fallback_choice: resolution,
+              page_count: 1,
+            },
+          },
+          ...prev.auditLog,
+        ],
+      }))
+    },
+    [],
+  )
+
+  const updateField = useCallback(
+    (
+      invoiceId: string,
+      fieldKey: FieldKey,
+      newValue: string,
+      reason: ReasonCode,
+      note?: string,
+    ) => {
+      const now = new Date().toISOString()
+      let queuedRule: string | null = null
 
       setState((prev) => {
+        const target = prev.invoices.find((i) => i.id === invoiceId)
+        if (!target || !target.fields[fieldKey]) return prev
+        const prevField = target.fields[fieldKey]!
+        const trimmed = newValue.trim()
+
         const invoices = prev.invoices.map((inv): InvoiceRecord => {
           if (inv.id !== invoiceId) return inv
-          const prevField = inv.fields[fieldKey]
-          const trimmed = newValue.trim()
-          const updatedFields = {
+          const nextFields = {
             ...inv.fields,
             [fieldKey]: {
               ...prevField,
               value: trimmed,
-              uncertain: trimmed.length === 0,
-              edited: trimmed !== prevField.aiOriginalValue,
+              uncertain: false,
+              abstained: false,
+              edited: true,
             },
           }
+          let nextItems = inv.lineItems
+          let nextChecks = [...inv.checks]
+          let nextPo = inv.poNumber
+          let nextStatus = inv.status
+          let nextHeadline = inv.statusHeadline
+          let nextMicrocopy = inv.statusMicrocopy
+          let nextLocalTax = inv.localTaxAmount
+          let nextTotal = inv.statedTotal
+          let nextTaxResolved = inv.taxErrorResolved
 
-          let updatedSubtotal = inv.subtotal
-          let updatedTax = inv.taxAmount
-          let updatedTotal = inv.total
-          let updatedPo = inv.poNumber
-          let updatedChecks = [...inv.checks]
-          let updatedStatus = inv.status
-          let updatedHeadline = inv.statusHeadline
-          let updatedSummary = inv.statusSummary
-
-          if (fieldKey === 'tax') {
-            const parsedTax = Number(trimmed.replace(/[^0-9.-]/g, ''))
-            if (!Number.isNaN(parsedTax) && trimmed.length > 0) {
-              updatedTax = parsedTax
-              updatedTotal = Number((updatedSubtotal + parsedTax).toFixed(2))
-              updatedFields.total = {
-                ...updatedFields.total,
-                value: updatedTotal.toFixed(2),
-                uncertain: false,
-                edited: true,
+          if (fieldKey === 'line3Qty' && inv.scenario === 'low_confidence_tax_error') {
+            const parsedQty = Number(trimmed.replace(/[^0-9.]/g, ''))
+            if (!Number.isNaN(parsedQty) && parsedQty > 0) {
+              const expectedLineAmt = Number((parsedQty * 18).toFixed(2))
+              const lineOk = Math.abs(expectedLineAmt - 180) < 0.01
+              nextItems = inv.lineItems.map((li) =>
+                li.id === 'apx-3'
+                  ? {
+                      ...li,
+                      qty: parsedQty,
+                      qtyDisplay: `${parsedQty} (verified)`,
+                      smudged: false,
+                    }
+                  : li,
+              )
+              nextChecks = nextChecks.map((c) =>
+                c.id === 'line_math'
+                  ? {
+                      ...c,
+                      label: lineOk ? 'Line Math Verified' : 'Line Math Variance',
+                      detail: lineOk
+                        ? `${parsedQty} boxes × $18.00 = $180.00 (matches subtotal $1,200.00)`
+                        : `${parsedQty} × $18.00 = ${formatMoney(expectedLineAmt)} vs billed $180.00`,
+                      status: lineOk ? 'pass' : 'fail',
+                    }
+                  : c,
+              )
+              if (inv.taxErrorResolved) {
+                nextStatus = 'pending_review'
+                nextHeadline = 'Resolved — Ready for Sign-Off'
+                nextMicrocopy = 'Line 3 quantity and tax discrepancy both resolved.'
+              } else {
+                nextMicrocopy =
+                  'Line 3 quantity verified. Still blocked: resolve the +$72.00 Local Tax overcharge before approving.'
               }
-              const mathOk = Math.abs(updatedSubtotal + updatedTax - updatedTotal) < 0.01
-              updatedChecks = updatedChecks.map((c) => {
-                if (c.id === 'math') {
+            }
+          }
+
+          if (fieldKey === 'localTax' && inv.scenario === 'low_confidence_tax_error') {
+            const parsedTax = Number(trimmed.replace(/[^0-9.]/g, ''))
+            if (!Number.isNaN(parsedTax)) {
+              nextLocalTax = parsedTax
+              nextTotal = Number((inv.subtotal + (inv.stateTaxAmount ?? 0) + parsedTax).toFixed(2))
+              nextTaxResolved = true
+              nextFields.total = inv.fields.total
+                ? { ...inv.fields.total, value: nextTotal.toFixed(2), edited: true }
+                : undefined
+              const taxOk = Math.abs(parsedTax - 108) < 0.01
+              nextChecks = nextChecks.map((c) => {
+                if (c.id === 'tax_rate') {
                   return {
                     ...c,
-                    label: mathOk ? 'Math verified' : 'Math mismatch',
-                    detail: `${formatMoney(updatedSubtotal)} + ${formatMoney(updatedTax)} = ${formatMoney(updatedTotal)}`,
-                    status: mathOk ? 'pass' : 'fail',
+                    label: taxOk ? 'Tax Verified (9% + 9%)' : 'Local Tax Overridden',
+                    detail: taxOk
+                      ? 'Adjusted to $108.00 (9.0%) — total now $1,416.00'
+                      : `Overridden to ${formatMoney(parsedTax)} (${reason})`,
+                    status: taxOk ? 'pass' : 'warn',
                   }
                 }
-                if (c.id === 'po_match' && inv.scenario === 'low_confidence_scan') {
-                  const poMatches = Math.abs(updatedTotal - 858.6) < 0.01
+                if (c.id === 'po_match') {
+                  const poOk = Math.abs(nextTotal - 1416) < 0.01
                   return {
                     ...c,
-                    label: poMatches ? 'PO #4894 matched' : 'PO #4894 variance',
-                    detail: poMatches
-                      ? 'Authorized $858.60 · Variance $0.00'
-                      : `Entered ${formatMoney(updatedTotal)} vs PO $858.60`,
-                    status: poMatches ? 'pass' : 'warn',
+                    label: poOk ? 'PO Match' : 'PO Variance (Overridden)',
+                    detail: poOk
+                      ? 'PO-4821 authorized $1,416.00 (delta $0.00)'
+                      : `Adjusted total ${formatMoney(nextTotal)} vs PO $1,416.00`,
+                    status: poOk ? 'pass' : 'warn',
                   }
                 }
                 return c
               })
-              if (inv.status === 'needs_input') {
-                updatedStatus = 'pending_review'
-                updatedHeadline = 'Confirmed — Ready to approve'
-                updatedSummary = `Tax line verified manually as ${formatMoney(parsedTax)}. Math recomputed to ${formatMoney(updatedTotal)}.`
+              const qtyDone = !nextFields.line3Qty?.uncertain
+              if (qtyDone) {
+                nextStatus = 'pending_review'
+                nextHeadline = taxOk
+                  ? 'Adjusted — Sign-Off Gate Active'
+                  : 'Overridden — Sign-Off Required'
+                nextMicrocopy = taxOk
+                  ? `Expected total adjusted to ${formatMoney(nextTotal)}. Payout exceeds your ${formatMoney(prev.payoutThreshold)} gate.`
+                  : `Local tax overridden to ${formatMoney(parsedTax)} (${reason}).`
               }
             }
           }
 
-          if (fieldKey === 'total') {
-            const parsedTotal = Number(trimmed.replace(/[^0-9.-]/g, ''))
-            if (!Number.isNaN(parsedTotal) && trimmed.length > 0) {
-              updatedTotal = parsedTotal
-              const mathOk = Math.abs(updatedSubtotal + updatedTax - updatedTotal) < 0.02
-              updatedChecks = updatedChecks.map((c) =>
-                c.id === 'math'
-                  ? {
-                      ...c,
-                      label: mathOk ? 'Math verified' : 'Math mismatch',
-                      detail: `${formatMoney(updatedSubtotal)} + ${formatMoney(updatedTax)} vs ${formatMoney(updatedTotal)}`,
-                      status: mathOk ? 'pass' : 'warn',
-                    }
-                  : c,
-              )
-            }
-          }
-
-          if (fieldKey === 'subtotal') {
-            const parsedSub = Number(trimmed.replace(/[^0-9.-]/g, ''))
-            if (!Number.isNaN(parsedSub) && trimmed.length > 0) {
-              updatedSubtotal = parsedSub
-            }
-          }
-
-          if (fieldKey === 'poNumber' && trimmed.length > 0) {
-            updatedPo = trimmed.toUpperCase().startsWith('PO') ? trimmed : `PO #${trimmed}`
-            updatedFields.poNumber = {
-              ...updatedFields.poNumber,
-              value: updatedPo,
+          if (fieldKey === 'poNumber' && inv.scenario === 'missing_po') {
+            nextPo = trimmed.split(' ')[0]
+            nextFields.poNumber = {
+              ...prevField,
+              value: nextPo,
               uncertain: false,
               edited: true,
             }
-            updatedChecks = updatedChecks.map((c) =>
+            nextStatus = 'pending_review'
+            nextHeadline = 'PO Linked — Ready to Approve'
+            nextMicrocopy = `Linked ${nextPo}. All 4 checks complete.`
+            nextChecks = nextChecks.map((c) =>
               c.id === 'po_match'
                 ? {
                     ...c,
-                    label: `${updatedPo} linked manually`,
-                    detail: 'Linked by reviewer — verify line pricing',
+                    label: 'PO Match',
+                    detail: `${nextPo} linked manually by ${ACTOR}`,
                     status: 'pass',
                   }
                 : c,
             )
-            if (inv.scenario === 'missing_po') {
-              updatedHeadline = 'PO linked — Ready to approve'
-              updatedSummary = `Manually linked ${updatedPo}. Extraction & math verified.`
-            }
           }
 
           return {
             ...inv,
-            subtotal: updatedSubtotal,
-            taxAmount: updatedTax,
-            total: updatedTotal,
-            poNumber: updatedPo,
-            fields: updatedFields,
-            checks: updatedChecks,
-            status: updatedStatus,
-            statusHeadline: updatedHeadline,
-            statusSummary: updatedSummary,
-            lastActor: DEFAULT_ACTOR,
-            lastReason: reason,
-            lastNote: note,
+            poNumber: nextPo,
+            lineItems: nextItems,
+            fields: nextFields,
+            checks: nextChecks,
+            localTaxAmount: nextLocalTax,
+            statedTotal: nextTotal,
+            taxErrorResolved: nextTaxResolved,
+            taxErrorResolution: fieldKey === 'localTax' ? reason : inv.taxErrorResolution,
+            status: nextStatus,
+            statusHeadline: nextHeadline,
+            statusMicrocopy: nextMicrocopy,
           }
         })
 
-        const targetInv = prev.invoices.find((i) => i.id === invoiceId)
-        if (!targetInv) return prev
-        const oldVal = targetInv.fields[fieldKey].value || targetInv.fields[fieldKey].aiOriginalValue
-        const newAudit: AuditEntry[] = [
+        const newLogs: AuditEntry[] = [
           {
-            id: makeAuditId(),
+            id: evtId(),
             timestamp: now,
-            actor: DEFAULT_ACTOR,
-            invoiceId: targetInv.id,
-            invoiceNumber: targetInv.invoiceNumber,
-            vendorName: targetInv.vendorName,
+            actor: ACTOR,
+            invoiceId: target.id,
+            invoiceNumber: target.invoiceNumber,
+            vendorName: target.vendorName,
             action: fieldKey === 'poNumber' ? 'PO_LINKED' : 'EDITED',
-            fieldChanged: targetInv.fields[fieldKey].label,
-            oldValue: oldVal,
-            newValue: newValue.trim(),
-            reasonTag: reason,
+            fieldChanged: target.fields[fieldKey]!.label,
+            oldValue: prevField.value || prevField.aiOriginalValue,
+            newValue: trimmed,
+            reasonCode: reason,
             policyRule:
-              fieldKey === 'tax' && targetInv.scenario === 'low_confidence_scan'
-                ? 'RULE_HUMAN_CONFIRM_BLUR'
-                : fieldKey === 'poNumber'
-                  ? 'RULE_MISSING_PO_LINK'
-                  : 'RULE_FIELD_OVERRIDE_LOG',
+              fieldKey === 'line3Qty'
+                ? 'HUMAN_VERIFY_OCR_ABSTAIN'
+                : fieldKey === 'localTax'
+                  ? 'RESOLVE_TAX_VARIANCE'
+                  : fieldKey === 'poNumber'
+                    ? 'LINK_MISSING_PO'
+                    : 'FIELD_OVERRIDE',
             note,
+            telemetryPayload: {
+              event_name:
+                fieldKey === 'line3Qty' && target.scenario === 'low_confidence_tax_error'
+                  ? 'ocr_abstain_resolved'
+                  : 'invoice_field_overridden',
+              invoice_id: target.id,
+              field_key: fieldKey,
+              ai_value: prevField.aiOriginalValue,
+              human_value: trimmed,
+              reason_code: reason,
+              vendor_id: target.vendorName,
+              vendor_rule_queued: reason === 'Updated rate card' || reason === 'OCR misread',
+            },
           },
           ...prev.auditLog,
         ]
 
-        const newRules: VendorRule[] = [...prev.vendorRules]
+        const nextRules: VendorRule[] = [...prev.vendorRules]
         if (reason === 'Updated rate card' || reason === 'OCR misread') {
-          const text =
-            reason === 'Updated rate card'
-              ? `Flag ${targetInv.vendorName.split(' ')[0]} variances > 2% for rate check`
-              : `Double-check ${targetInv.fields[fieldKey].label.toLowerCase()} box on ${targetInv.vendorName.split(' ')[0]} PDFs`
-          if (!newRules.some((r) => r.ruleText === text)) {
-            newRules.unshift({
-              id: `rule-${Date.now()}`,
-              vendorName: targetInv.vendorName,
-              ruleText: text,
-              sourceInvoice: targetInv.invoiceNumber,
+          const ruleText =
+            reason === 'OCR misread'
+              ? `Require manual qty verify on ${target.vendorName.split(' ')[0]} scanned bills`
+              : `Flag ${target.vendorName.split(' ')[0]} rate variances > 2% for dual review`
+          if (!nextRules.some((r) => r.ruleText === ruleText)) {
+            queuedRule = ruleText
+            nextRules.unshift({
+              id: `rule-${Date.now().toString(36)}`,
+              vendorName: target.vendorName,
+              ruleText,
+              sourceInvoice: target.invoiceNumber,
               createdAt: now,
               status: 'queued',
             })
-            ruleQueuedText = text
-            newAudit.unshift({
-              id: makeAuditId(),
+            newLogs.unshift({
+              id: evtId(),
               timestamp: now,
-              actor: 'Calibration Engine',
-              invoiceId: targetInv.id,
-              invoiceNumber: targetInv.invoiceNumber,
-              vendorName: targetInv.vendorName,
+              actor: 'calibration-engine',
+              invoiceId: target.id,
+              invoiceNumber: target.invoiceNumber,
+              vendorName: target.vendorName,
               action: 'RULE_QUEUED',
-              fieldChanged: 'Vendor rule suggestion',
-              oldValue: 'None',
-              newValue: text,
-              reasonTag: reason,
-              policyRule: 'RULE_FEEDBACK_QUEUE',
+              fieldChanged: 'vendor_rule_candidate',
+              oldValue: 'none',
+              newValue: ruleText,
+              reasonCode: reason,
+              policyRule: 'FEEDBACK_LOOP_QUEUE',
+              telemetryPayload: {
+                event_name: 'vendor_rule_queued',
+                vendor: target.vendorName,
+                source_invoice: target.invoiceNumber,
+                reason_code: reason,
+                rule_text: ruleText,
+              },
             })
           }
         }
@@ -389,198 +525,200 @@ export function useLedgerStore() {
         return {
           ...prev,
           invoices,
-          auditLog: newAudit,
-          vendorRules: newRules,
+          auditLog: newLogs,
+          vendorRules: nextRules,
         }
       })
 
-      pushToast({
-        title: `Saved ${fieldKey} change · Logged to Audit Log`,
-        detail: ruleQueuedText ? `Rule queued: "${ruleQueuedText}"` : `Tagged as "${reason}".`,
+      emitNotice({
+        title: `Logged change on ${invoiceId}`,
+        detail: queuedRule ? `Queued rule: "${queuedRule}"` : `Reason: ${reason}`,
         tone: 'verified',
       })
     },
-    [pushToast],
+    [emitNotice],
   )
 
   const resolveInvoice = useCallback(
     (
       invoiceId: string,
       action: 'approve' | 'override_approve' | 'hold' | 'reject',
-      reason?: ReasonChip,
+      reason?: ReasonCode | string,
       note?: string,
     ) => {
       const now = new Date().toISOString()
-      let toastTitle = ''
-      let toastDetail = ''
-      let toastTone: ToastNotice['tone'] = 'verified'
+      let title = ''
+      let detail = ''
+      let tone: Notice['tone'] = 'verified'
 
       setState((prev) => {
-        const targetInv = prev.invoices.find((i) => i.id === invoiceId)
-        if (!targetInv) return prev
+        const target = prev.invoices.find((i) => i.id === invoiceId)
+        if (!target) return prev
 
+        const isApprove = action === 'approve' || action === 'override_approve'
         const isOverride = action === 'override_approve'
-        const newStatus =
-          action === 'approve' || action === 'override_approve'
-            ? 'approved'
-            : action === 'hold'
-              ? 'held'
-              : 'rejected'
-
-        const statusHeadline =
-          newStatus === 'approved'
-            ? isOverride
-              ? 'Approved with override note'
-              : 'Approved & queued for payment'
-            : newStatus === 'held'
-              ? 'Held — Flagged for follow-up'
-              : 'Rejected — Returned to vendor'
-
-        const statusSummary =
-          newStatus === 'approved'
-            ? `Queued ${formatMoney(targetInv.total)} for next ACH batch. Signed off by ${DEFAULT_ACTOR}.`
-            : newStatus === 'held'
-              ? `Removed from payout batch. ${note ? `Note: "${note}"` : 'Waiting on vendor / requester response.'}`
-              : `Invoice declined and blocked from payment. ${note ? `Reason: "${note}"` : ''}`
+        const newStatus = isApprove ? 'approved' : action === 'hold' ? 'held' : 'rejected'
 
         const invoices = prev.invoices.map((inv): InvoiceRecord => {
           if (inv.id !== invoiceId) return inv
           return {
             ...inv,
             status: newStatus,
-            statusHeadline,
-            statusSummary,
-            paymentQueuedAt: newStatus === 'approved' ? now : undefined,
-            lastActor: DEFAULT_ACTOR,
-            lastReason: reason,
+            statusHeadline:
+              newStatus === 'approved'
+                ? isOverride
+                  ? 'Approved with Override'
+                  : 'Approved & Wire Queued'
+                : newStatus === 'held'
+                  ? 'Held & Flagged'
+                  : 'Rejected',
+            statusMicrocopy:
+              newStatus === 'approved'
+                ? `${formatMoney(inv.statedTotal)} queued for ACH wire to ${inv.vendorBankRef}.`
+                : newStatus === 'held'
+                  ? `Blocked from wire batch. ${note ? `Note: ${note}` : 'Vendor notified.'}`
+                  : `Invoice declined. ${note ? `Reason: ${note}` : ''}`,
+            paymentQueuedAt: isApprove ? now : undefined,
+            lastActor: ACTOR,
+            lastReason: reason as ReasonCode | undefined,
             lastNote: note,
-            approvedAmount: newStatus === 'approved' ? inv.total : undefined,
+            approvedAmount: isApprove ? inv.statedTotal : undefined,
           }
         })
 
-        const isHighStakes = targetInv.total > prev.payoutThreshold
+        const isFirstOnboardingApproval =
+          isApprove &&
+          prev.onboardingComplete &&
+          !prev.auditLog.some(
+            (a) => a.telemetryPayload.event_name === 'onboarding_first_invoice_approved',
+          )
+
+        const eventName =
+          target.scenario === 'multi_source_conflict'
+            ? 'source_conflict_resolved'
+            : target.statedTotal > prev.payoutThreshold && isApprove
+              ? 'high_value_gate_signed'
+              : isFirstOnboardingApproval
+                ? 'onboarding_first_invoice_approved'
+                : action === 'override_approve'
+                  ? 'invoice_field_overridden'
+                  : action === 'approve'
+                    ? 'invoice_approved'
+                    : action === 'hold'
+                      ? 'invoice_held_flagged'
+                      : 'invoice_rejected'
+
         const policyRule =
           action === 'override_approve'
-            ? targetInv.scenario === 'source_conflict'
-              ? 'RULE_OVERRIDE_PO_CONFLICT'
-              : targetInv.scenario === 'missing_po'
-                ? 'RULE_NON_PO_APPROVAL'
-                : 'RULE_HIGH_STAKES_OVERRIDE'
-            : isHighStakes && newStatus === 'approved'
-              ? 'RULE_HIGH_STAKES_SIGNOFF'
+            ? target.scenario === 'multi_source_conflict'
+              ? 'FINANCE_HEAD_CONFLICT_OVERRIDE'
+              : target.scenario === 'missing_po'
+                ? 'NON_PO_SPEND_APPROVAL'
+                : 'OVERRIDE_WITH_REASON'
+            : target.statedTotal > prev.payoutThreshold && isApprove
+              ? 'GATE_PAYOUT_THRESHOLD_SIGNOFF'
               : newStatus === 'held'
-                ? 'RULE_HOLD_VENDOR_FLAG'
+                ? 'HOLD_VENDOR_FLAG'
                 : newStatus === 'rejected'
-                  ? 'RULE_REJECT_INVOICE'
-                  : 'RULE_STANDARD_APPROVE'
+                  ? 'REJECT_DISPUTED_BILL'
+                  : 'AUTO_ELIGIBLE_VERIFIED'
 
-        const auditAction: AuditEntry['action'] =
-          action === 'override_approve'
-            ? 'OVERRIDDEN'
-            : newStatus === 'approved'
-              ? 'APPROVED'
-              : newStatus === 'held'
-                ? 'HELD'
-                : 'REJECTED'
-
-        const newAudit: AuditEntry[] = [
+        const newLogs: AuditEntry[] = [
           {
-            id: makeAuditId(),
+            id: evtId(),
             timestamp: now,
-            actor: DEFAULT_ACTOR,
-            invoiceId: targetInv.id,
-            invoiceNumber: targetInv.invoiceNumber,
-            vendorName: targetInv.vendorName,
-            action: auditAction,
-            fieldChanged: 'Invoice Status',
-            oldValue: targetInv.status.replace('_', ' '),
-            newValue: `${newStatus} (${formatMoney(targetInv.total)})`,
-            reasonTag: reason ?? (newStatus === 'approved' ? 'Verified checks passed' : 'Manual review'),
+            actor: ACTOR,
+            invoiceId: target.id,
+            invoiceNumber: target.invoiceNumber,
+            vendorName: target.vendorName,
+            action:
+              action === 'override_approve'
+                ? 'OVERRIDDEN'
+                : newStatus === 'approved'
+                  ? 'APPROVED'
+                  : newStatus === 'held'
+                    ? 'HELD'
+                    : 'REJECTED',
+            fieldChanged: 'invoice_status',
+            oldValue: target.status,
+            newValue: `${newStatus} (${formatMoney(target.statedTotal)})`,
+            reasonCode: reason ?? (isApprove ? 'checks_verified' : 'manual_triage'),
             policyRule,
             note,
+            telemetryPayload: {
+              event_name: eventName,
+              invoice_id: target.id,
+              vendor: target.vendorName,
+              amount_usd: target.statedTotal,
+              reason_code: reason ?? null,
+              policy_rule: policyRule,
+              threshold_usd: prev.payoutThreshold,
+              vendor_rule_queued: isOverride && target.scenario === 'multi_source_conflict',
+            },
           },
           ...prev.auditLog,
         ]
 
-        const newRules = [...prev.vendorRules]
-        if (isOverride && targetInv.scenario === 'source_conflict') {
-          const ruleText = 'Flag Apex Packaging variances > 2% for dual review'
-          if (!newRules.some((r) => r.ruleText === ruleText)) {
-            newRules.unshift({
-              id: `rule-${Date.now()}`,
-              vendorName: targetInv.vendorName,
+        const nextRules = [...prev.vendorRules]
+        if (isOverride && target.scenario === 'multi_source_conflict') {
+          const ruleText = 'Always require Finance Head sign-off on Northstar rush fees'
+          if (!nextRules.some((r) => r.ruleText === ruleText)) {
+            nextRules.unshift({
+              id: `rule-${Date.now().toString(36)}`,
+              vendorName: target.vendorName,
               ruleText,
-              sourceInvoice: targetInv.invoiceNumber,
+              sourceInvoice: target.invoiceNumber,
               createdAt: now,
               status: 'queued',
             })
-            newAudit.unshift({
-              id: makeAuditId(),
-              timestamp: now,
-              actor: 'Calibration Engine',
-              invoiceId: targetInv.id,
-              invoiceNumber: targetInv.invoiceNumber,
-              vendorName: targetInv.vendorName,
-              action: 'RULE_QUEUED',
-              fieldChanged: 'Vendor rule suggestion',
-              oldValue: 'None',
-              newValue: ruleText,
-              reasonTag: reason ?? 'Variance override',
-              policyRule: 'RULE_FEEDBACK_QUEUE',
-            })
+            detail = `Rule queued: "${ruleText}"`
           }
-          toastDetail = `Rule queued: "${ruleText}"`
-        } else {
-          toastDetail = `${targetInv.invoiceNumber} logged to immutable Audit Log.`
         }
 
-        toastTitle =
+        title =
           newStatus === 'approved'
-            ? `Approved ${formatMoney(targetInv.total)} for ${targetInv.vendorName}`
+            ? `Wire queued: ${formatMoney(target.statedTotal)} (${target.invoiceNumber})`
             : newStatus === 'held'
-              ? `Held ${targetInv.invoiceNumber} · Removed from payout batch`
-              : `Rejected ${targetInv.invoiceNumber}`
-        toastTone = newStatus === 'approved' ? 'verified' : newStatus === 'held' ? 'review' : 'conflict'
+              ? `Held & flagged ${target.invoiceNumber}`
+              : `Rejected ${target.invoiceNumber}`
+        if (!detail) detail = `Event ${eventName} appended to Audit Log.`
+        tone = newStatus === 'approved' ? 'verified' : newStatus === 'held' ? 'warn' : 'blocked'
 
         return {
           ...prev,
           invoices,
-          auditLog: newAudit,
-          vendorRules: newRules,
+          auditLog: newLogs,
+          vendorRules: nextRules,
         }
       })
 
-      pushToast({ title: toastTitle, detail: toastDetail, tone: toastTone })
+      emitNotice({ title, detail, tone })
     },
-    [pushToast],
+    [emitNotice],
   )
 
-  const promoteVendorRule = useCallback(
-    (ruleId: string) => {
-      setState((prev) => ({
-        ...prev,
-        vendorRules: prev.vendorRules.map((r) =>
-          r.id === ruleId ? { ...r, status: r.status === 'active' ? 'queued' : 'active' } : r,
-        ),
-      }))
-    },
-    [],
-  )
+  const toggleRuleStatus = useCallback((ruleId: string) => {
+    setState((prev) => ({
+      ...prev,
+      vendorRules: prev.vendorRules.map((r) =>
+        r.id === ruleId ? { ...r, status: r.status === 'active' ? 'queued' : 'active' } : r,
+      ),
+    }))
+  }, [])
 
-  const resetDemoState = useCallback(() => {
-    const fresh = createInitialState()
+  const resetDemo = useCallback(() => {
     try {
       localStorage.removeItem(STORAGE_KEY)
     } catch {
       // ignore
     }
-    setState(fresh)
-    pushToast({
+    setState(createInitialState())
+    emitNotice({
       title: 'Demo state reset',
-      detail: 'All invoices, thresholds, vendor rules, and audit logs restored.',
-      tone: 'review',
+      detail: 'Restored all 5 bills, policy cap ($1,000.00), and seed audit log.',
+      tone: 'warn',
     })
-  }, [pushToast])
+  }, [emitNotice])
 
   const selectedInvoice = useMemo(
     () => state.invoices.find((i) => i.id === state.selectedInvoiceId) ?? state.invoices[0],
@@ -588,58 +726,54 @@ export function useLedgerStore() {
   )
 
   const metrics = useMemo(() => {
-    const totalInvoices = state.invoices.length
-    const reviewedInvoices = state.invoices.filter((i) =>
+    const total = state.invoices.length
+    const cleared = state.invoices.filter((i) =>
       ['approved', 'held', 'rejected'].includes(i.status),
     ).length
-    const approvedCount = state.invoices.filter((i) => i.status === 'approved').length
-    const cleanPassed = state.invoices.filter(
-      (i) => i.checks.filter((c) => c.status === 'pass').length === 3,
-    ).length
-    const overrideCount = state.auditLog.filter(
-      (a) => a.action === 'OVERRIDDEN' || (a.action === 'EDITED' && a.actor !== 'System Guardrail'),
-    ).length
-    const highStakesGated = state.invoices.filter((i) => i.total > state.payoutThreshold).length
-    const totalQueuedAmount = state.invoices
+    const queuedWireTotal = state.invoices
       .filter((i) => i.status === 'approved')
-      .reduce((acc, i) => acc + i.total, 0)
-
-    const cleanRate = Math.round((cleanPassed / Math.max(1, totalInvoices)) * 100)
+      .reduce((acc, i) => acc + i.statedTotal, 0)
+    const humanOverrides = state.auditLog.filter(
+      (a) =>
+        a.action === 'OVERRIDDEN' ||
+        (a.action === 'EDITED' &&
+          a.actor === ACTOR &&
+          a.telemetryPayload.event_name !== 'citation_bbox_clicked' &&
+          a.telemetryPayload.event_name !== 'extraction_timeout_8s'),
+    ).length
     const overrideRate =
-      reviewedInvoices > 0
-        ? Math.min(100, Math.round((overrideCount / Math.max(1, reviewedInvoices)) * 100))
-        : 0
+      cleared > 0 ? Math.min(100, Math.round((humanOverrides / Math.max(1, cleared)) * 100)) : 0
 
     return {
-      totalInvoices,
-      reviewedInvoices,
-      approvedCount,
-      cleanPassed,
-      cleanRate,
-      overrideCount,
+      total,
+      cleared,
+      queuedWireTotal,
+      catchRate: 100, // 2/2 seeded discrepancies caught deterministically
+      humanOverrides,
       overrideRate,
-      highStakesGated,
-      totalQueuedAmount,
-      guardrailsActive: 4, // Blur abstention, PO conflict blocker, high-stakes gate, duplicate check
+      queuedRules: state.vendorRules.filter((r) => r.status === 'queued').length,
+      activeRules: state.vendorRules.filter((r) => r.status === 'active').length,
     }
-  }, [state.invoices, state.auditLog, state.payoutThreshold])
+  }, [state.invoices, state.auditLog, state.vendorRules])
 
   return {
     state,
     selectedInvoice,
     metrics,
-    toast,
-    clearToast,
+    notice,
+    clearNotice,
     setActiveView,
     selectInvoice,
+    setSlowSimActive,
     setPayoutThreshold,
     completeOnboarding,
     dismissReviewerBar,
     restoreReviewerBar,
-    setSlowFallback,
-    updateInvoiceField,
+    logCitationInspect,
+    logTimeoutFallback,
+    updateField,
     resolveInvoice,
-    promoteVendorRule,
-    resetDemoState,
+    toggleRuleStatus,
+    resetDemo,
   }
 }

@@ -1,55 +1,87 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
 
-  --color-canvas: #F8F9FA;
+  --color-canvas: #F7F8F9;
   --color-surface: #FFFFFF;
-  --color-border-subtle: #E4E7EC;
+  --color-border-hairline: #E5E7EB;
   --color-ink: #111827;
-  --color-ink-muted: #4B5563;
+  --color-ink-muted: #6B7280;
   --color-verified: #15803D;
-  --color-review: #B45309;
-  --color-conflict: #B91C1C;
+  --color-verified-bg: #F0FDF4;
+  --color-warn: #B45309;
+  --color-warn-bg: #FFFBEB;
+  --color-blocked: #B91C1C;
+  --color-blocked-bg: #FEF2F2;
 }
 
 @layer base {
   html, body {
     font-family: var(--font-sans);
-    background-color: #F8F9FA;
+    background-color: #F7F8F9;
     color: #111827;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
   }
 
   .num {
-    font-family: var(--font-mono);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
     font-variant-numeric: tabular-nums;
+  }
+
+  kbd {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 10px;
+    line-height: 1;
+    padding: 2px 5px;
+    border-radius: 3px;
+    border: 1px solid #D1D5DB;
+    background: #FFFFFF;
+    color: #374151;
+    box-shadow: 0 1px 0 #E5E7EB;
   }
 }
 
-/* Subtle paper grain & scanned document shadow for realistic invoice mockup */
-.invoice-paper {
+/* Restrained editorial paper texture for rendered invoice document */
+.invoice-sheet {
   background-color: #FFFFFF;
-  background-image:
-    radial-gradient(rgba(17, 24, 39, 0.025) 0.75px, transparent 0.75px),
-    linear-gradient(180deg, rgba(248, 249, 250, 0.45) 0%, rgba(255, 255, 255, 0) 14%, rgba(255, 255, 255, 0) 88%, rgba(243, 244, 246, 0.5) 100%);
-  background-size: 16px 16px, 100% 100%;
-  box-shadow:
-    0 1px 2px rgba(17, 24, 39, 0.05),
-    0 6px 20px -6px rgba(17, 24, 39, 0.08);
+  background-image: linear-gradient(180deg, rgba(247, 248, 249, 0.35) 0%, rgba(255, 255, 255, 0) 60px);
+  box-shadow: 0 1px 2px rgba(17, 24, 39, 0.04);
 }
 
-.smudge-region {
-  filter: blur(2.6px) contrast(0.78);
-  opacity: 0.72;
+/* Realistic blurred ink patch for low-confidence thermal/scan OCR regions */
+.ocr-smudge {
+  position: relative;
+  display: inline-block;
+  padding: 0 4px;
+  border-radius: 2px;
+  background: repeating-linear-gradient(
+    -18deg,
+    rgba(107, 114, 128, 0.14),
+    rgba(107, 114, 128, 0.14) 2px,
+    rgba(17, 24, 39, 0.07) 2px,
+    rgba(17, 24, 39, 0.07) 4px
+  );
+  color: rgba(17, 24, 39, 0.32);
+  filter: blur(3.1px) contrast(0.75);
   user-select: none;
 }
 
-/* Subtle hairline scrollbars for split-screen workspace */
+@keyframes blocked-shake {
+  0%, 100% { transform: translateX(0); }
+  20%, 60% { transform: translateX(-4px); }
+  40%, 80% { transform: translateX(4px); }
+}
+
+.shake-once {
+  animation: blocked-shake 280ms ease-in-out;
+}
+
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
@@ -58,7 +90,7 @@
 
 ::-webkit-scrollbar-thumb {
   background: #D1D5DB;
-  border-radius: 9999px;
+  border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
