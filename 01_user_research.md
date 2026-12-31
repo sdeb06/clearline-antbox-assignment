@@ -21,7 +21,7 @@
 | **Approve quickly *only if* it highlights the exact source line** | 5 | **33.3%** |
 | Click approve right away | 2 | 13.3% |
 
-- **Core Takeaway:** **13 / 15 (86.7%)** refuse to blindly approve on a `"92% confident"` score alone. However, **5 / 15 (33.3%)** explicitly unlock fast approval *if* the UI highlights the exact line on the source document — directly validating clickable bounding-box citations over percentage meters.
+- **Core Takeaway:** **13 / 15 (86.7%)** refuse to blindly approve on a `"92% confident"` score alone. However, **5 / 15 (33.3%)** said they would approve quickly *only if* the UI highlights the exact line on the source document — directly validating clickable bounding-box citations over percentage meters.
 
 ### B. Day-1 Setup Tolerance
 | Maximum Day-1 Setup Time Tolerated | Count (`n = 15`) | Share |
@@ -39,6 +39,7 @@
 | Yes, under ₹5,000 if it matches a quote/PO | 3 | 20.0% |
 
 - **Core Takeaway:** **12 / 15 (80.0%)** either reject auto-approval outright or restrict it to small repeat-vendor bills (₹500–₹1,000).
+- **Currency Note (INR → USD):** Survey respondents operated in INR; prototype thresholds use the brief's `$1,000` USD cap with the same relative policy logic (no blind auto-pay on high-value or first-time vendor bills).
 
 ### D. Primary Pain Points & Week-2 Error Reactions (Verbatim Survey Free-Text)
 - **Top bottlenecks reported:** Cross-checking amounts against quotes/POs, reading blurry/cropped WhatsApp or PDF bills, and catching duplicate entries or GST/tax mismatches.

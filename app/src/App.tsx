@@ -127,6 +127,7 @@ export default function App() {
           }}
           onReset={() => {
             setActiveField(null)
+            setShowShortcuts(false)
             resetDemo()
           }}
           onDismiss={dismissReviewerBar}

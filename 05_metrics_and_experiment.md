@@ -78,6 +78,8 @@ Two-sided test at **α = 0.05** (`z = 1.960`), **power = 0.80** (`z = 0.842`):
 
 $$n = \frac{\left(z_{1-\alpha/2}\sqrt{2\bar{p}(1-\bar{p})} + z_{1-\beta}\sqrt{p_1(1-p_1)+p_2(1-p_2)}\right)^2}{(p_2 - p_1)^2}, \quad \bar{p}=\frac{p_1+p_2}{2}$$
 
+*Plain-English intuition:* To reliably tell a real jump from 32% to 52% retention apart from random luck (80% chance of catching the real effect, under 5% false-alarm risk), you need roughly **95 teams per arm** (`190` total).
+
 | Test | Baseline (`p₁`) | Target / MDE (`p₂`) | Required Sample Size | Notes |
 |---|---|---|---|---|
 | **Week-4 Active Team Retention** | `32%` *(brief)* | `52%` (`+20 pp` MDE) | **`95 teams / arm`** (`190 total`) | Primary Stage 2 readout. |

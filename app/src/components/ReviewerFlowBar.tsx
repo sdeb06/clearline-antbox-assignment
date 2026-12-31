@@ -71,7 +71,7 @@ export function ReviewerFlowBar({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1">
           <span className="num text-[10px] uppercase tracking-wider text-[#6B7280] pr-2 mr-1 border-r border-[#D1D5DB]">
-            Eval Flows
+            Evaluator Quick-Jump
           </span>
 
           <button
