@@ -23,7 +23,7 @@ Beta users adopt our AI workflow copilot in Week 1, then **68% churn by Week 3**
 
 | # | Deliverable | Status | Summary |
 |---|---|---|---|
-| **01** | [01_user_research.md](./01_user_research.md) | Template ready (`[TODO]` for real interviews) | Structured interview notes, verbatim quotes, pain points, and Assumptions Invalidated table |
+| **01** | [01_user_research.md](./01_user_research.md) | Complete | `n = 15` survey + 2 async interviews (P1/P2), verbatim quotes, and Assumptions Invalidated table |
 | **02** | [02_competitive_teardown.md](./02_competitive_teardown.md) | Complete | ChatGPT vs. Notion AI tested on `APX-2026-0842` & `NSF-9914` with real `/assets` screenshots |
 | **03** | [03_prd_and_strategy.md](./03_prd_and_strategy.md) | Complete | Target segment, JTBD, 4-week sprint scope & eng split, Anti-Roadmap, exact 6-row Failure Matrix |
 | **04** | [Live Prototype](https://app-bice-eta-k59vexwy1z.vercel.app/) ([`app/`](./app/)) | Live on Vercel | High-craft editorial ledger React + Vite + TS prototype synced to Part B bills |
