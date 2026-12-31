@@ -119,7 +119,7 @@ Every event below is emitted verbatim by `/app` inside the Audit Log `View Event
 {
   "event_id": "evt-m4k9x-2b1",
   "timestamp_utc": "2026-12-30T08:42:05Z",
-  "actor": "maya.patel@harborview.io",
+  "actor": "soumyadeb@harborview.io",
   "event_name": "invoice_field_overridden",
   "invoice_id": "APX-2026-0842",
   "field_key": "localTax",

@@ -253,6 +253,10 @@ export function OnboardingFlow({
             </div>
           )}
         </div>
+
+        <p className="text-[10px] text-[#9CA3AF] mt-3 text-center">
+          No ERP OAuth jumpscare on Day 1. No &ldquo;bro trust me&rdquo; totals either.
+        </p>
       </div>
     </div>
   )

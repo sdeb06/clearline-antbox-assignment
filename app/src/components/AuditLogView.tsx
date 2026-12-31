@@ -41,7 +41,7 @@ export function AuditLogView({ entries, onInspectInvoice }: AuditLogViewProps) {
               Audit Log &amp; Telemetry
             </h1>
             <p className="text-[11px] text-[#6B7280] mt-0.5">
-              Append-only log of OCR abstentions, deterministic blocks, field overrides, and wire sign-offs. Expand any row for raw event JSON.
+              Receipts for your receipts — every OCR abstention, block, override, and wire sign-off logged immutably (yes, even the &ldquo;wait hold on&rdquo; ones). Expand any row for raw event JSON.
             </p>
           </div>
 

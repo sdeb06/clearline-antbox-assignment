@@ -18,7 +18,12 @@ export function ShortcutsModal({ onClose }: ShortcutsModalProps) {
     <div className="fixed inset-0 z-50 bg-[#111827]/35 flex items-center justify-center p-4">
       <div className="bg-white border border-[#D1D5DB] rounded-[6px] shadow-lg w-full max-w-xs overflow-hidden">
         <div className="px-4 py-2.5 border-b border-[#E5E7EB] flex items-center justify-between">
-          <span className="text-[12px] font-semibold text-[#111827]">Keyboard Triage</span>
+          <div>
+            <span className="text-[12px] font-semibold text-[#111827]">Keyboard Triage</span>
+            <div className="text-[10px] italic text-[#6B7280]">
+              I solemnly swear I&apos;m not rubber-stamping bills.
+            </div>
+          </div>
           <button
             type="button"
             onClick={onClose}
@@ -39,6 +44,9 @@ export function ShortcutsModal({ onClose }: ShortcutsModalProps) {
               </span>
             </div>
           ))}
+        </div>
+        <div className="px-4 py-2 bg-[#F7F8F9] border-t border-[#E5E7EB] text-[10px] text-[#6B7280]">
+          Let the deterministic rules cook. You only handle the sketchy ones.
         </div>
       </div>
     </div>

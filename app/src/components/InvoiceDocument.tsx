@@ -384,7 +384,7 @@ export function InvoiceDocument({
 
           <div className="mt-7 pt-3 border-t border-dashed border-[#E5E7EB] flex items-center justify-between num text-[10px] text-[#6B7280]">
             <span>{invoice.vendorBankRef}</span>
-            <span>Page 1/1</span>
+            <span>Page 1/1 · Proof &gt; vibes</span>
           </div>
         </div>
       </div>

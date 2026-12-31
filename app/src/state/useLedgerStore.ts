@@ -14,8 +14,8 @@ import {
   VendorRule,
 } from '../types/ledger'
 
-const STORAGE_KEY = 'ledgercheck_ops_state_v2'
-const ACTOR = 'maya.patel@harborview.io'
+const STORAGE_KEY = 'ledgercheck_ops_state_v3'
+const ACTOR = 'soumyadeb@harborview.io'
 
 function createInitialState(): LedgerState {
   return {

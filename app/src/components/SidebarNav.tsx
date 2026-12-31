@@ -40,7 +40,7 @@ export function SidebarNav({
             LedgerCheck
           </div>
           <div className="text-[10px] text-[#6B7280] mt-0.5 truncate">
-            Harborview AP Ops
+            Soumyadeb · AP Ops
           </div>
         </div>
       </div>
@@ -96,6 +96,10 @@ export function SidebarNav({
           >
             Configure gate
           </button>
+        </div>
+
+        <div className="text-[10px] text-[#9CA3AF] leading-snug px-0.5">
+          No dark arts. No vibes-only math.
         </div>
 
         <div className="flex items-center justify-between px-0.5 text-[10px] text-[#6B7280]">
