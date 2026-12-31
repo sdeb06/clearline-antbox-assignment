@@ -27,6 +27,9 @@ export function InvoiceQueue({
     if (inv.status === 'conflict') {
       return { label: 'Conflict / Dup', cls: 'text-[#B91C1C] bg-[#FEF2F2] border-[#FECACA]' }
     }
+    if (inv.scenario === 'uploaded_preview' && inv.statedTotal === 0) {
+      return { label: 'Uploaded', cls: 'text-[#B45309] bg-[#FFFBEB] border-[#FDE68A]' }
+    }
     if (inv.status === 'needs_input') {
       return { label: 'OCR + Tax Err', cls: 'text-[#B91C1C] bg-[#FEF2F2] border-[#FECACA]' }
     }
@@ -69,7 +72,9 @@ export function InvoiceQueue({
                   {inv.invoiceNumber}
                 </span>
                 <span className="num text-[12px] font-semibold text-[#111827]">
-                  {formatMoney(inv.statedTotal)}
+                  {inv.scenario === 'uploaded_preview' && inv.statedTotal === 0
+                    ? '—'
+                    : formatMoney(inv.statedTotal)}
                 </span>
               </div>
               <div className="text-[11px] text-[#374151] truncate mt-0.5">

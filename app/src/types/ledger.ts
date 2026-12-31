@@ -15,6 +15,14 @@ export type FailureScenario =
   | 'multi_source_conflict'
   | 'high_stakes_gate'
   | 'missing_po'
+  | 'uploaded_preview'
+
+export interface UploadedFileMeta {
+  name: string
+  url: string
+  sizeKb: number
+  mimeType: string
+}
 
 export type FieldKey =
   | 'vendor'
@@ -137,6 +145,7 @@ export interface InvoiceRecord {
   lastReason?: ReasonCode
   lastNote?: string
   approvedAmount?: number
+  uploadedFile?: UploadedFileMeta
 }
 
 export interface AuditEntry {

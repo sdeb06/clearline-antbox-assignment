@@ -11,6 +11,7 @@ import {
   InvoiceRecord,
   LedgerState,
   ReasonCode,
+  UploadedFileMeta,
   VendorRule,
 } from '../types/ledger'
 
@@ -66,7 +67,14 @@ export function useLedgerStore() {
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...state, slowSimActive: false }))
+      // Strip transient blob: URLs before persisting to localStorage
+      const safeInvoices = state.invoices.map((inv) =>
+        inv.uploadedFile ? { ...inv, uploadedFile: { ...inv.uploadedFile, url: '' } } : inv,
+      )
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({ ...state, invoices: safeInvoices, slowSimActive: false }),
+      )
     } catch {
       // ignore storage quota errors
     }
@@ -148,11 +156,136 @@ export function useLedgerStore() {
   )
 
   const completeOnboarding = useCallback(
-    (invoiceId: string, threshold: number) => {
+    (invoiceId: string, threshold: number, uploaded?: UploadedFileMeta) => {
       const clean = Math.max(100, Math.round(threshold))
       const now = new Date().toISOString()
+      const finalId = uploaded ? 'UPL-2026-01' : invoiceId
       setState((prev) => {
         const logs = [...prev.auditLog]
+        let nextInvoices = prev.invoices
+        if (uploaded) {
+          const uploadRecord: InvoiceRecord = {
+            id: finalId,
+            vendorName: uploaded.name.replace(/\.[^.]+$/, ''),
+            vendorAddress: 'Uploaded from local disk (client-side preview)',
+            vendorEmail: '—',
+            vendorTaxId: '—',
+            vendorBankRef: 'Unverified',
+            billTo: 'Harborview Operations Inc. — AP',
+            invoiceDate: new Date().toLocaleDateString('en-US', {
+              month: 'short',
+              day: '2-digit',
+              year: 'numeric',
+            }),
+            invoiceNumber: finalId,
+            poNumber: null,
+            dueDate: 'Manual entry',
+            lineItems: [],
+            subtotal: 0,
+            statedTotal: 0,
+            expectedTotal: 0,
+            scanRefNote: `Uploaded file · ${uploaded.name} (${uploaded.sizeKb} KB)`,
+            scenario: 'uploaded_preview',
+            status: 'needs_input',
+            statusHeadline: 'Uploaded File — Enter Key Fields',
+            statusMicrocopy:
+              'Client-side preview only — no live OCR backend is attached in this prototype. Enter Vendor, Invoice #, and Total manually to test your payout gate and Audit Log.',
+            checks: [
+              {
+                id: 'line_math',
+                label: 'OCR Extraction',
+                detail: 'No live OCR backend in static demo — manual entry active',
+                status: 'skipped',
+                latencyMs: 0,
+              },
+              {
+                id: 'tax_rate',
+                label: 'Tax Check',
+                detail: 'Confirm tax against your uploaded PDF on the left',
+                status: 'skipped',
+                latencyMs: 0,
+              },
+              {
+                id: 'po_match',
+                label: 'PO Match',
+                detail: 'No PO linked for uploaded preview file',
+                status: 'skipped',
+                latencyMs: 0,
+              },
+              {
+                id: 'duplicate_hash',
+                label: 'Duplicate Hash',
+                detail: 'Enter Invoice # & Total to check against queue',
+                status: 'warn',
+                latencyMs: 1,
+              },
+            ],
+            fields: {
+              vendor: {
+                key: 'vendor',
+                label: 'Vendor',
+                value: '',
+                aiOriginalValue: '[UPLOADED — NO LIVE OCR]',
+                regionTag: 'Uploaded PDF · Manual',
+                coords: '(local file)',
+                ocrConfidence: null,
+                uncertain: true,
+              },
+              invoiceNumber: {
+                key: 'invoiceNumber',
+                label: 'Invoice #',
+                value: '',
+                aiOriginalValue: '[UPLOADED — NO LIVE OCR]',
+                regionTag: 'Uploaded PDF · Manual',
+                coords: '(local file)',
+                ocrConfidence: null,
+                uncertain: true,
+              },
+              total: {
+                key: 'total',
+                label: 'Total Due ($)',
+                value: '',
+                aiOriginalValue: '[UPLOADED — NO LIVE OCR]',
+                regionTag: 'Uploaded PDF · Manual',
+                coords: '(local file)',
+                ocrConfidence: null,
+                uncertain: true,
+              },
+            },
+            pipeline: {
+              ocrDurationSec: 0,
+              rulesDurationMs: 1,
+              tokensExtracted: 0,
+              abstainedCount: 3,
+              ruleVersion: 'ap-rules-v2.4.1',
+              policyTriggers: ['MANUAL_ENTRY_NO_OCR_BACKEND'],
+            },
+            uploadedFile: uploaded,
+          }
+          nextInvoices = [uploadRecord, ...prev.invoices.filter((i) => i.id !== finalId)]
+          logs.unshift({
+            id: evtId(),
+            timestamp: now,
+            actor: ACTOR,
+            invoiceId: finalId,
+            invoiceNumber: finalId,
+            vendorName: uploaded.name,
+            action: 'OCR_ABSTAINED',
+            fieldChanged: 'uploaded_pdf',
+            oldValue: 'none',
+            newValue: `${uploaded.name} (${uploaded.sizeKb} KB)`,
+            reasonCode: 'no_live_ocr_backend',
+            policyRule: 'HONEST_MANUAL_PREVIEW',
+            note: 'Rendered actual file client-side; refused to fabricate extracted amounts.',
+            telemetryPayload: {
+              event_name: 'ocr_abstain_resolved',
+              invoice_id: finalId,
+              file_name: uploaded.name,
+              file_size_kb: uploaded.sizeKb,
+              mode: 'client_side_preview',
+            },
+          })
+        }
         if (prev.payoutThreshold !== clean) {
           logs.unshift({
             id: evtId(),
@@ -170,7 +303,7 @@ export function useLedgerStore() {
             telemetryPayload: {
               event_name: 'onboarding_threshold_set',
               new_threshold_usd: clean,
-              sample_invoice_id: invoiceId,
+              sample_invoice_id: finalId,
             },
           })
         }
@@ -178,16 +311,19 @@ export function useLedgerStore() {
           ...prev,
           onboardingComplete: true,
           payoutThreshold: clean,
-          selectedInvoiceId: invoiceId,
+          selectedInvoiceId: finalId,
           activeView: 'workspace',
+          invoices: nextInvoices,
           auditLog: logs,
           slowSimActive: false,
         }
       })
       emitNotice({
-        title: `Loaded ${invoiceId}`,
-        detail: 'Use J/K to triage queue, click any field to inspect its region.',
-        tone: 'verified',
+        title: uploaded ? `Loaded ${uploaded.name}` : `Loaded ${finalId}`,
+        detail: uploaded
+          ? 'Previewing your real file on the left. Enter key fields on the right to test the gate.'
+          : 'Use J/K to triage queue, click any field to inspect its region.',
+        tone: uploaded ? 'warn' : 'verified',
       })
     },
     [emitNotice],
@@ -318,6 +454,34 @@ export function useLedgerStore() {
           let nextLocalTax = inv.localTaxAmount
           let nextTotal = inv.statedTotal
           let nextTaxResolved = inv.taxErrorResolved
+          let nextVendor = inv.vendorName
+          let nextInvNumber = inv.invoiceNumber
+
+          if (inv.scenario === 'uploaded_preview') {
+            if (fieldKey === 'vendor' && trimmed) nextVendor = trimmed
+            if (fieldKey === 'invoiceNumber' && trimmed) nextInvNumber = trimmed
+            if (fieldKey === 'total') {
+              const parsedTotal = Number(trimmed.replace(/[^0-9.]/g, ''))
+              if (!Number.isNaN(parsedTotal) && parsedTotal > 0) {
+                nextTotal = parsedTotal
+              }
+            }
+            const ready =
+              Boolean(nextFields.vendor?.value) &&
+              Boolean(nextFields.invoiceNumber?.value) &&
+              nextTotal > 0
+            if (ready) {
+              nextStatus = 'pending_review'
+              nextHeadline =
+                nextTotal > prev.payoutThreshold
+                  ? 'Policy Gate — Manual Sign-Off Required'
+                  : 'Ready — Manual Entry Complete'
+              nextMicrocopy =
+                nextTotal > prev.payoutThreshold
+                  ? `Uploaded bill (${formatMoney(nextTotal)}) exceeds your ${formatMoney(prev.payoutThreshold)} cap. Manual sign-off required.`
+                  : `Manual values saved (${formatMoney(nextTotal)}). Below your ${formatMoney(prev.payoutThreshold)} cap.`
+            }
+          }
 
           if (fieldKey === 'line3Qty' && inv.scenario === 'low_confidence_tax_error') {
             const parsedQty = Number(trimmed.replace(/[^0-9.]/g, ''))
@@ -429,6 +593,8 @@ export function useLedgerStore() {
 
           return {
             ...inv,
+            vendorName: nextVendor,
+            invoiceNumber: nextInvNumber,
             poNumber: nextPo,
             lineItems: nextItems,
             fields: nextFields,

@@ -77,6 +77,7 @@ export function InspectionPanel({
   const [draftVal, setDraftVal] = useState('')
   const [draftReason, setDraftReason] = useState<ReasonCode>('OCR misread')
   const [qtyInput, setQtyInput] = useState('')
+  const [uploadForm, setUploadForm] = useState({ vendor: '', invNo: '', total: '' })
   const [selectedPoLink, setSelectedPoLink] = useState(
     invoice.availablePos?.[0] ?? 'PO-4920 ($420.00 · Workplace Events)',
   )
@@ -96,6 +97,7 @@ export function InspectionPanel({
   useEffect(() => {
     setEditingField(null)
     setQtyInput('')
+    setUploadForm({ vendor: '', invNo: '', total: '' })
     setModalMode(null)
     setBlockedHint(null)
     setSelectedPoLink(
@@ -124,8 +126,14 @@ export function InspectionPanel({
     invoice.scenario === 'low_confidence_tax_error' && !invoice.taxErrorResolved
   const isConflict = invoice.status === 'conflict'
   const isMissingPo = invoice.scenario === 'missing_po' && !invoice.poNumber
+  const isUploadedIncomplete =
+    invoice.scenario === 'uploaded_preview' &&
+    (!invoice.fields.vendor?.value ||
+      !invoice.fields.invoiceNumber?.value ||
+      invoice.statedTotal <= 0)
   const exceedsCap = invoice.statedTotal > payoutThreshold
-  const approveBlocked = qtyStillAbstained || taxStillOpen || isConflict
+  const approveBlocked =
+    qtyStillAbstained || taxStillOpen || isConflict || isUploadedIncomplete
 
   // Keyboard shortcut handler passed from App
   useEffect(() => {
@@ -144,11 +152,13 @@ export function InspectionPanel({
       if (approveBlocked) {
         setShakeApprove(true)
         setBlockedHint(
-          qtyStillAbstained
-            ? 'Blocked: enter verified Line 3 qty first.'
-            : taxStillOpen
-              ? 'Blocked: resolve +$72.00 Local Tax discrepancy.'
-              : 'Blocked: conflict requires Hold or Finance Head Override.',
+          isUploadedIncomplete
+            ? 'Blocked: enter Vendor, Invoice #, and Total first.'
+            : qtyStillAbstained
+              ? 'Blocked: enter verified Line 3 qty first.'
+              : taxStillOpen
+                ? 'Blocked: resolve +$72.00 Local Tax discrepancy.'
+                : 'Blocked: conflict requires Hold or Finance Head Override.',
         )
         window.setTimeout(() => setShakeApprove(false), 320)
         return
@@ -325,9 +335,11 @@ export function InspectionPanel({
     if (approveBlocked) {
       setShakeApprove(true)
       setBlockedHint(
-        qtyStillAbstained
-          ? 'Enter verified Line 3 quantity above to unlock.'
-          : 'Resolve the +$72.00 Local Tax discrepancy above.',
+        isUploadedIncomplete
+          ? 'Enter Vendor, Invoice #, and Total to unlock.'
+          : qtyStillAbstained
+            ? 'Enter verified Line 3 quantity above to unlock.'
+            : 'Resolve the +$72.00 Local Tax discrepancy above.',
       )
       window.setTimeout(() => setShakeApprove(false), 320)
       return
@@ -369,6 +381,60 @@ export function InspectionPanel({
       <div className="flex-1 overflow-y-auto px-4 py-3.5 space-y-4">
         {/* Signature Feature #1: Deterministic vs Probabilistic Pipeline Trace */}
         <PipelineTraceDrawer pipeline={invoice.pipeline} />
+
+        {/* Uploaded file honest manual 3-field entry */}
+        {isUploadedIncomplete && !isTerminal && (
+          <div className="border border-[#FDE68A] bg-[#FFFBEB] rounded-[4px] p-3 space-y-2.5">
+            <div className="text-[11px] font-semibold text-[#B45309]">
+              Manual Entry — Local File Preview
+            </div>
+            <p className="text-[11px] text-[#92400E] leading-snug">
+              Static demo mode has no live OCR backend, so nothing is guessed from your PDF. Enter 3 fields to test the payout gate &amp; Audit Log.
+            </p>
+            <div className="space-y-1.5">
+              <input
+                type="text"
+                placeholder="Vendor name (from PDF)"
+                value={uploadForm.vendor}
+                onChange={(e) => setUploadForm((p) => ({ ...p, vendor: e.target.value }))}
+                className="w-full px-2.5 py-1.5 text-[11px] bg-white border border-[#D1D5DB] rounded-[3px] focus:outline-none focus:border-[#111827]"
+              />
+              <div className="grid grid-cols-2 gap-1.5">
+                <input
+                  type="text"
+                  placeholder="Invoice # (e.g. INV-101)"
+                  value={uploadForm.invNo}
+                  onChange={(e) => setUploadForm((p) => ({ ...p, invNo: e.target.value }))}
+                  className="num px-2.5 py-1.5 text-[11px] bg-white border border-[#D1D5DB] rounded-[3px] focus:outline-none focus:border-[#111827]"
+                />
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  placeholder="Total ($)"
+                  value={uploadForm.total}
+                  onChange={(e) => setUploadForm((p) => ({ ...p, total: e.target.value }))}
+                  className="num px-2.5 py-1.5 text-[11px] bg-white border border-[#D1D5DB] rounded-[3px] focus:outline-none focus:border-[#111827]"
+                />
+              </div>
+              <button
+                type="button"
+                disabled={
+                  !uploadForm.vendor.trim() ||
+                  !uploadForm.invNo.trim() ||
+                  !(Number(uploadForm.total.replace(/[^0-9.]/g, '')) > 0)
+                }
+                onClick={() => {
+                  onUpdateField(invoice.id, 'vendor', uploadForm.vendor.trim(), 'OCR misread', 'Manual entry from uploaded PDF.')
+                  onUpdateField(invoice.id, 'invoiceNumber', uploadForm.invNo.trim(), 'OCR misread', 'Manual entry from uploaded PDF.')
+                  onUpdateField(invoice.id, 'total', Number(uploadForm.total.replace(/[^0-9.]/g, '')).toFixed(2), 'OCR misread', 'Manual entry from uploaded PDF.')
+                }}
+                className="w-full bg-[#111827] hover:bg-[#1F2937] disabled:opacity-40 text-white text-[11px] font-medium py-1.5 rounded-[3px] cursor-pointer"
+              >
+                Save Fields &amp; Run Policy Gate
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Task 1 (APX-2026-0842): Abstained Line 3 Qty Input Gate */}
         {qtyStillAbstained && !isTerminal && (
@@ -748,8 +814,10 @@ export function InspectionPanel({
                     : 'bg-[#15803D] hover:bg-[#166534] text-white'
               }`}
             >
-              {qtyStillAbstained
-                ? 'Blocked — Verify Line 3 Qty First'
+              {isUploadedIncomplete
+                ? 'Blocked — Enter Key Fields First'
+                : qtyStillAbstained
+                  ? 'Blocked — Verify Line 3 Qty First'
                 : taxStillOpen
                   ? 'Blocked — Resolve $72 Tax Error'
                   : isMissingPo

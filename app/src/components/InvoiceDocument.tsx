@@ -68,6 +68,53 @@ export function InvoiceDocument({
   const isMissingPo = invoice.scenario === 'missing_po' && !invoice.poNumber
   const isConflict = invoice.status === 'conflict'
 
+  if (invoice.scenario === 'uploaded_preview' && invoice.uploadedFile) {
+    const isImage = invoice.uploadedFile.mimeType.startsWith('image/')
+    return (
+      <div className="flex-1 min-w-0 bg-[#F1F2F4] border-r border-[#E5E7EB] flex flex-col overflow-hidden">
+        <div className="px-4 py-1.5 bg-white border-b border-[#E5E7EB] flex items-center justify-between gap-2 text-[11px]">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="num font-medium text-[#111827] truncate">
+              {invoice.uploadedFile.name}
+            </span>
+            <span className="text-[#D1D5DB]">|</span>
+            <span className="num text-[#6B7280] shrink-0">
+              {invoice.uploadedFile.sizeKb} KB · Local preview
+            </span>
+          </div>
+        </div>
+        <div className="flex-1 overflow-auto p-4 flex items-center justify-center">
+          {!invoice.uploadedFile.url ? (
+            <div className="max-w-sm bg-white border border-[#E5E7EB] rounded-[4px] p-5 text-center space-y-1.5">
+              <div className="text-[12px] font-semibold text-[#111827]">
+                File preview expired on reload
+              </div>
+              <p className="text-[11px] text-[#6B7280] leading-snug">
+                Browser <span className="num">blob:</span> URLs clear on refresh. Re-upload{' '}
+                <span className="num text-[#111827]">{invoice.uploadedFile.name}</span> from Day-1 Setup to preview it again.
+              </p>
+            </div>
+          ) : isImage ? (
+            <img
+              src={invoice.uploadedFile.url}
+              alt={invoice.uploadedFile.name}
+              className="max-w-full max-h-full border border-[#D1D5DB] bg-white shadow-sm rounded-[2px]"
+            />
+          ) : (
+            <iframe
+              src={invoice.uploadedFile.url}
+              title={invoice.uploadedFile.name}
+              className="w-full h-full min-h-[540px] border border-[#D1D5DB] bg-white rounded-[2px]"
+            />
+          )}
+        </div>
+        <div className="px-4 py-1 bg-white border-t border-[#E5E7EB] text-[10px] text-[#6B7280]">
+          Previewing your real uploaded file client-side. No live OCR backend attached.
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="flex-1 min-w-0 bg-[#F1F2F4] border-r border-[#E5E7EB] flex flex-col overflow-hidden">
       {/* Slim doc toolbar */}
